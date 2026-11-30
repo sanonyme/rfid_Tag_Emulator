@@ -3,9 +3,9 @@ import { BASE_OUTFITS, DEFAULT_APPEARANCE, HAIR_COLORS, SKIN_TONES, type ElfAppe
 import type { TreeStage } from '@/lib/workshop-state'
 import { drawHexGlyph } from './workshop-pixel'
 import { worldArtFor } from './workshop-world'
-import { drawVillageAtmosphere, paintVillageBackdrop } from './workshop-village'
+import { PROP_ANCHORS, drawVillageAtmosphere, paintVillageBackdrop } from './workshop-village'
 import { CHARACTER_CAP, CHARACTER_HAIR, CHARACTER_HEAD, CHARACTER_MINI_HEAD, CHARACTER_TORSO, characterFrame, characterMotion, miniatureCharacter, type CharacterPose } from './workshop-character-art'
-import { WORN_TOPS } from './workshop-worn-tops'
+import { WORN_TOP_FIT, WORN_TOPS } from './workshop-worn-tops'
 import { getWingArt, type WingArt } from './workshop-wing-art'
 
 /** One outfit per hat index on the wire (`WORKSHOP_HAT_COUNT`). */
@@ -163,26 +163,38 @@ function starPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numb
   ctx.closePath()
 }
 
-const LABEL_H = 13
+const LABEL_H = 15
 
-function drawLabel(ctx: CanvasRenderingContext2D, text: string, cx: number, bottom: number, self: boolean, dark: boolean, trim: string | null) {
+function drawLabel(ctx: CanvasRenderingContext2D, text: string, cx: number, bottom: number, self: boolean, dark: boolean, trim: string | null, crown = false) {
   ctx.font = FONT
-  const w = Math.ceil(ctx.measureText(text).width) + 8
+  const crownW = crown ? 9 : 0
+  const w = Math.ceil(ctx.measureText(text).width) + 10 + crownW
   const x = Math.round(cx - w / 2)
   const y = Math.round(bottom - LABEL_H)
-  ctx.fillStyle = self ? 'rgba(193, 39, 50, 0.92)' : dark ? 'rgba(4, 12, 9, 0.62)' : 'rgba(255, 255, 255, 0.9)'
-  roundedRect(ctx, x, y, w, LABEL_H, 4)
+  ctx.fillStyle = self
+    ? 'rgba(180, 42, 52, 0.94)'
+    : dark
+      ? 'rgba(12, 24, 28, 0.8)'
+      : 'rgba(255, 253, 248, 0.93)'
+  roundedRect(ctx, x, y, w, LABEL_H, 5)
   ctx.fill()
-  if (trim) {
-    ctx.strokeStyle = trim
-    ctx.lineWidth = 1.5
-    roundedRect(ctx, x + 0.75, y + 0.75, w - 1.5, LABEL_H - 1.5, 3.5)
-    ctx.stroke()
+  ctx.strokeStyle = trim ?? (self ? 'rgba(255, 226, 170, 0.55)' : dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)')
+  ctx.lineWidth = trim ? 1.5 : 1
+  roundedRect(ctx, x + 0.5, y + 0.5, w - 1, LABEL_H - 1, 4.5)
+  ctx.stroke()
+  if (crown) {
+    const kx = x + 4
+    const ky = y + 4
+    ctx.fillStyle = '#fbbf24'
+    ctx.fillRect(kx, ky + 4, 7, 2)
+    ctx.fillRect(kx, ky + 1, 1, 3)
+    ctx.fillRect(kx + 3, ky, 1, 4)
+    ctx.fillRect(kx + 6, ky + 1, 1, 3)
   }
-  ctx.fillStyle = self ? '#ffffff' : dark ? '#e8f0ec' : '#1e293b'
+  ctx.fillStyle = self ? '#ffffff' : dark ? '#eef6f2' : '#1e293b'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(text, cx, y + LABEL_H / 2 + 0.5)
+  ctx.fillText(text, cx + crownW / 2, y + LABEL_H / 2 + 0.5)
 }
 
 function itemPalette(item: ItemDef, t: number): Readonly<Record<string, string>> {
@@ -236,16 +248,31 @@ function drawBell(ctx: CanvasRenderingContext2D, cx: number, top: number, t: num
   ctx.restore()
 }
 
-const wornTopCache = new WeakMap<ItemDef, readonly string[]>()
+const wornTopCache = new WeakMap<ItemDef, Record<'male' | 'female', readonly string[]>>()
 const farWingPalettes = new WeakMap<WingArt, Record<string, string>>()
-function wornTop(item: ItemDef): readonly string[] {
-  let rows = wornTopCache.get(item)
-  if (!rows) {
+function wornTop(item: ItemDef, gender: 'male' | 'female'): readonly string[] {
+  let pair = wornTopCache.get(item)
+  if (!pair) {
     const art = WORN_TOPS[item.id] ?? Array.from({ length: 9 }, (_, y) => item.sprite[Math.min(item.sprite.length - 1, Math.floor(y * item.sprite.length / 9))])
-    rows = characterFrame(art, 6, 13)
-    wornTopCache.set(item, rows)
+    const fit = WORN_TOP_FIT[item.id]
+    const full = characterFrame(art, 6, 13)
+    // Clip the tailored garment strictly inside the body silhouette so female
+    // waists never get boxy overhang, outer dark outlines stay crisp, tucked
+    // shirts keep the belt visible, and coats drape neatly over the hip width.
+    const tailor = (body: readonly string[]): readonly string[] => full.map((row, y) => {
+      if (y === 21 && fit?.hem === 'tucked') return '.'.repeat(row.length)
+      return [...row].map((ch, x) => {
+        if (ch === '.') return '.'
+        const base = body[y]?.[x] ?? '.'
+        if (base === '.' || base === 'o') return '.'
+        if (y === 13 && (base === 'S' || base === 's')) return '.'
+        return ch
+      }).join('')
+    })
+    pair = { male: tailor(CHARACTER_TORSO.male), female: tailor(CHARACTER_TORSO.female) }
+    wornTopCache.set(item, pair)
   }
-  return rows
+  return pair[gender]
 }
 
 /** Draws the elf and returns the y just above its nameplate (or hat), where bubbles go. */
@@ -271,6 +298,8 @@ export function drawElf(ctx: CanvasRenderingContext2D, e: ElfSpec, t: number, da
   const palette: Record<string, string> = {
     S: skin.base, s: skin.shadow, o: shade(outfit.coat, 0.45),
     C: outfit.coat, c: shade(outfit.coat), H: highlight(outfit.coat),
+    F: highlight(outfit.coat), f: outfit.coat, g: shade(outfit.coat),
+    U: outfit.coat, u: shade(outfit.coat),
     p: shade(outfit.coat, 0.8), W: '#e7e4cd', B: '#4b3930', G: '#d6b566',
   }
   const left = Math.round(e.x - 5 * px)
@@ -339,22 +368,45 @@ export function drawElf(ctx: CanvasRenderingContext2D, e: ElfSpec, t: number, da
     }
   }
 
-  // Shirts have their own nine-row tailoring. The near sleeve borrows the main
-  // fabric and shading, while the hand and cuff remain separate moving layers.
+  // Shirts have their own nine-row tailoring. Torso outline & collar match the
+  // garment fabric, while sleeves support full-length cuffs, short-sleeve tees
+  // (bare forearms), and sleeveless vests worn over the elf's workwear sleeves.
+  let torsoPalette = palette
   let armPalette = palette
   if (e.shirtItem) {
     const shirt = e.shirtItem
-    const counts = new Map<string, number>()
-    for (const row of shirt.sprite) for (const ch of row) if (shirt.palette[ch]) counts.set(ch, (counts.get(ch) ?? 0) + 1)
-    const main = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]
-    const cloth = shirt.palette[main] ?? outfit.coat
-    armPalette = { ...palette, C: cloth, c: shade(cloth), H: highlight(cloth), o: shade(cloth, 0.45), W: shade(cloth, 0.85) }
+    const topFit = WORN_TOP_FIT[shirt.id]
+    let cloth = topFit?.fabric ? shirt.palette[topFit.fabric] : undefined
+    if (!cloth) {
+      const counts = new Map<string, number>()
+      for (const row of shirt.sprite) for (const ch of row) if (shirt.palette[ch]) counts.set(ch, (counts.get(ch) ?? 0) + 1)
+      const main = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]
+      cloth = shirt.palette[main] ?? outfit.coat
+    }
+    const garmentBase = {
+      ...palette,
+      C: cloth, c: shade(cloth), H: highlight(cloth),
+      F: highlight(cloth), f: cloth, g: shade(cloth),
+      U: cloth, u: shade(cloth),
+      o: shade(cloth, 0.42), W: shade(cloth, 0.85),
+    }
+    torsoPalette = garmentBase
+    if (topFit?.sleeve === 'vest') {
+      armPalette = palette
+    } else if (topFit?.sleeve === 'short') {
+      armPalette = { ...garmentBase, F: skin.base, f: skin.base, g: skin.shadow, U: skin.base, u: skin.shadow }
+    } else {
+      const cuffColor = topFit?.cuff ? shirt.palette[topFit.cuff] : undefined
+      armPalette = cuffColor
+        ? { ...garmentBase, U: cuffColor, u: shade(cuffColor, 0.78) }
+        : garmentBase
+    }
   }
   paint(hair.back, hairPalette)
   paint(motion.back, armPalette)
   if (!ride) paint(motion.legs, { L: '#52768b', l: '#344d60', H: '#7294a4', K: '#493c35', k: '#766751', o: '#253039' }, legTop)
-  paint(CHARACTER_TORSO[appearance.gender], armPalette)
-  if (e.shirtItem) paint(wornTop(e.shirtItem), itemPalette(e.shirtItem, t))
+  paint(CHARACTER_TORSO[appearance.gender], torsoPalette)
+  if (e.shirtItem) paint(wornTop(e.shirtItem, appearance.gender), itemPalette(e.shirtItem, t))
   drawSprite(ctx, mini ? CHARACTER_MINI_HEAD : CHARACTER_HEAD, facePalette, left, rigTop, mini ? px : unit, flip)
   paint(motion.front, armPalette)
   paint(hair.front, hairPalette)
@@ -385,7 +437,7 @@ export function drawElf(ctx: CanvasRenderingContext2D, e: ElfSpec, t: number, da
     top -= 15
   }
   if (e.label) {
-    drawLabel(ctx, e.label, e.x, top, e.self, dark, e.trim)
+    drawLabel(ctx, e.label, e.x, top, e.self, dark, e.trim, e.bigHat)
     top -= LABEL_H + 2
   }
   return top
@@ -801,8 +853,13 @@ export function drawGround(ctx: CanvasRenderingContext2D, width: number, height:
     ctx.fillRect(x, groundY + 2, 3, 1); ctx.fillRect(x + 8, groundY + 4, 3, 1)
   }
   const art = worldArtFor(room)
-  ctx.fillStyle = withAlpha(art.accent, dark ? .13 : .07)
-  ctx.fillRect(Math.round(width * (art.key === 'home' ? .44 : .48) - 27), groundY + 2, 54, 2)
+  ctx.fillStyle = withAlpha(art.accent, dark ? 0.14 : 0.08)
+  ctx.fillRect(Math.round(width * (art.key === 'home' ? 0.44 : 0.47) - 29), groundY + 2, 58, 3)
+  if (width >= 460) {
+    const fx = Math.round(width * PROP_ANCHORS.campfire)
+    ctx.fillStyle = `rgba(255, 178, 86, ${(dark ? 0.24 : 0.12) + Math.sin(t * 11) * 0.04})`
+    ctx.fillRect(fx - 26, groundY + 1, 52, 4)
+  }
   ctx.fillStyle = dark ? '#f2f7e5' : '#ffffff'
   for (let i = 0; i < 18; i++) {
     const x = ((i * 97) % Math.max(8, width - 8)) + 4
@@ -852,16 +909,67 @@ export function drawSky(ctx: CanvasRenderingContext2D, width: number, groundY: n
   else paintVillageBackdrop(ctx, width, groundY, dark, art)
   if (!mini) drawVillageAtmosphere(ctx, width, groundY, t, dark, art)
 
-  // Falling snow
+  // Falling snow with gentle wind sway
   const flakes = mini ? 9 : SKY_FLAKES.length
   for (let i = 0; i < flakes; i++) {
     const f = SKY_FLAKES[i]
-    const x = ((f.x * width + t * f.drift * 40) % width + width) % width
-    const y = ((f.y * groundY + t * f.speed * 28) % groundY + groundY) % groundY
-    ctx.globalAlpha = dark ? 0.35 + f.size * 0.1 : 0.55 + f.size * 0.15
+    const sway = mini ? 0 : Math.sin(t * 0.9 + i * 1.3) * 6
+    const x = ((f.x * width + t * f.drift * 40 + sway) % width + width) % width
+    const y = ((f.y * groundY + t * f.speed * 26) % groundY + groundY) % groundY
+    ctx.globalAlpha = dark ? 0.35 + f.size * 0.14 : 0.55 + f.size * 0.16
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(Math.round(x), Math.round(y), mini ? 1 : f.size, mini ? 1 : f.size)
   }
+  ctx.restore()
+}
+
+/** Pulsing pixel chevron showing where the player clicked to walk. */
+export function drawTargetMarker(ctx: CanvasRenderingContext2D, x: number, groundY: number, t: number) {
+  const cx = Math.round(x)
+  const bob = Math.round(Math.sin(t * 8) * 1.5)
+  ctx.save()
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.32)'
+  ctx.beginPath()
+  ctx.ellipse(cx, groundY + 1, 7 + Math.sin(t * 6) * 1.5, 2.2, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#fde68a'
+  ctx.fillRect(cx - 3, groundY - 6 + bob, 7, 2)
+  ctx.fillRect(cx - 2, groundY - 4 + bob, 5, 2)
+  ctx.fillRect(cx - 1, groundY - 2 + bob, 3, 2)
+  ctx.restore()
+}
+
+/** Soft pulsing ground selection ring under a hovered elf or interactive landmark. */
+export function drawHoverRing(ctx: CanvasRenderingContext2D, x: number, groundY: number, px: number, t: number, color = '#fbbf24') {
+  ctx.save()
+  const pulse = 0.72 + 0.28 * Math.sin(t * 6)
+  ctx.strokeStyle = withAlpha(color, 0.85 * pulse)
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.ellipse(Math.round(x), groundY + 1, px * 4.2 + pulse * 1.5, px * 1.25, 0, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+/** Drifting golden wishing star that players can jump or walk into for a sparkle wish. */
+export function drawWishingStar(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  const cx = Math.round(x)
+  const cy = Math.round(y)
+  const pulse = 0.85 + 0.15 * Math.sin(t * 9)
+  ctx.save()
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, 16 * pulse)
+  glow.addColorStop(0, 'rgba(254, 240, 138, 0.65)')
+  glow.addColorStop(1, 'rgba(254, 240, 138, 0)')
+  ctx.fillStyle = glow
+  ctx.fillRect(cx - 18, cy - 18, 36, 36)
+  ctx.fillStyle = '#f59e0b'
+  ctx.fillRect(cx - 1, cy - 5, 3, 11)
+  ctx.fillRect(cx - 5, cy - 1, 11, 3)
+  ctx.fillStyle = '#fef08a'
+  ctx.fillRect(cx - 1, cy - 3, 3, 7)
+  ctx.fillRect(cx - 3, cy - 1, 7, 3)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(cx, cy, 1, 1)
   ctx.restore()
 }
 

@@ -1,5 +1,5 @@
 /** Small, validated cosmetic profile shared by saves, the wire and pixel rendering. */
-export const HAIR_STYLES = ['short', 'swept', 'bob', 'long', 'braids', 'bald'] as const
+export const HAIR_STYLES = ['short', 'swept', 'curly', 'bob', 'long', 'braids', 'bald'] as const
 export type HairStyle = typeof HAIR_STYLES[number]
 export type ElfAppearance = {
   gender: 'male' | 'female'

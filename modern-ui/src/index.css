@@ -960,3 +960,109 @@ html[data-theme="christmas"] button.bg-primary {
     display: none;
   }
 }
+
+/* ── LAN Discovery Studio: Radar, Sonar & Live Sweep Animations ── */
+@keyframes lan-radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes lan-sonar-ring {
+  0% {
+    transform: scale(0.18);
+    opacity: 0.72;
+  }
+  70% {
+    opacity: 0.22;
+  }
+  100% {
+    transform: scale(1.04);
+    opacity: 0;
+  }
+}
+
+@keyframes lan-probe-burst {
+  0% {
+    transform: scale(0.12);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+
+@keyframes lan-blip-ping {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes lan-progress-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes lan-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lan-radar-sweep {
+  animation: lan-radar-sweep 2.4s linear infinite;
+}
+
+.lan-radar-sweep-idle {
+  animation: lan-radar-sweep 14s linear infinite;
+}
+
+.lan-sonar-ring {
+  animation: lan-sonar-ring 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.lan-probe-burst {
+  animation: lan-probe-burst 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.lan-blip-ping {
+  animation: lan-blip-ping 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.lan-progress-shimmer {
+  animation: lan-progress-shimmer 1.5s ease-in-out infinite;
+}
+
+.lan-row-enter {
+  animation: lan-row-enter 0.28s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lan-radar-sweep,
+  .lan-radar-sweep-idle,
+  .lan-sonar-ring,
+  .lan-probe-burst,
+  .lan-blip-ping,
+  .lan-progress-shimmer,
+  .lan-row-enter {
+    animation: none !important;
+  }
+}

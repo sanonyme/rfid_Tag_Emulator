@@ -66,6 +66,10 @@ export type WorkshopPayload =
       sh?: string
       /** Equipped wings item id; '' for none. Older builds ignore this. */
       wg?: string
+      /** Equipped mount item id; '' for none. Older builds ignore this. */
+      mt?: string
+      /** Equipped wearable title item id; '' for none. Older builds ignore this. */
+      tt?: string
       /** Optional cosmetic identity; legacy peers continue using the outfit index. */
       av?: ElfAppearance
     }
@@ -272,6 +276,14 @@ export function parseWorkshopMessage(value: unknown): WorkshopMessage | null {
       if (value.wg !== undefined) {
         if (value.wg !== '' && !isWorkshopItemId(value.wg)) return null
         msg.wg = value.wg
+      }
+      if (value.mt !== undefined) {
+        if (value.mt !== '' && !isWorkshopItemId(value.mt)) return null
+        msg.mt = value.mt
+      }
+      if (value.tt !== undefined) {
+        if (value.tt !== '' && !isWorkshopItemId(value.tt)) return null
+        msg.tt = value.tt
       }
       if (value.av !== undefined) {
         if (!isElfAppearance(value.av)) return null

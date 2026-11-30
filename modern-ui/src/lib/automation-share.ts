@@ -50,6 +50,22 @@ export function countSensitiveStepParams(sequences: AutomationSequence[]): numbe
   return count
 }
 
+async function transformBytes(
+  stream: CompressionStream | DecompressionStream,
+  input: Uint8Array,
+): Promise<Uint8Array> {
+  // Drain readable concurrently with writing so payloads larger than the
+  // Chromium/Electron stream highWaterMark (~16 KB) never deadlock on backpressure.
+  const readPromise = new Response(stream.readable).arrayBuffer()
+  const writer = stream.writable.getWriter()
+  const writePromise = (async () => {
+    await writer.write(input as unknown as BufferSource)
+    await writer.close()
+  })()
+  const [buf] = await Promise.all([readPromise, writePromise])
+  return new Uint8Array(buf)
+}
+
 export async function encodeShareCode(
   sequences: AutomationSequence[],
   options?: { stripSensitive?: boolean },
@@ -63,12 +79,8 @@ export async function encodeShareCode(
 
   if (typeof CompressionStream !== 'undefined') {
     try {
-      const cs = new CompressionStream('deflate-raw')
-      const writer = cs.writable.getWriter()
-      await writer.write(rawBytes)
-      await writer.close()
-      const buf = await new Response(cs.readable).arrayBuffer()
-      return { code: `ZEUS-WF1:${bytesToBase64Url(new Uint8Array(buf))}`, strippedCount }
+      const compressed = await transformBytes(new CompressionStream('deflate-raw'), rawBytes)
+      return { code: `ZEUS-WF1:${bytesToBase64Url(compressed)}`, strippedCount }
     } catch {
       // Fallback to uncompressed ZEUS-WF0
     }
@@ -87,12 +99,8 @@ export async function decodeShareCode(code: string): Promise<AutomationSequence[
     if (typeof DecompressionStream === 'undefined') {
       throw new Error('Compressed share codes require DecompressionStream support')
     }
-    const ds = new DecompressionStream('deflate-raw')
-    const writer = ds.writable.getWriter()
-    await writer.write(new Uint8Array(compressed))
-    await writer.close()
-    const buf = await new Response(ds.readable).arrayBuffer()
-    jsonText = new TextDecoder().decode(buf)
+    const decompressed = await transformBytes(new DecompressionStream('deflate-raw'), compressed)
+    jsonText = new TextDecoder().decode(decompressed)
   } else if (trimmed.startsWith('ZEUS-WF0:')) {
     const body = trimmed.slice('ZEUS-WF0:'.length)
     jsonText = new TextDecoder().decode(base64UrlToBytes(body))

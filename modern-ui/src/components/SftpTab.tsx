@@ -4,10 +4,13 @@ import { cn } from '@/lib/utils'
 import { pageShell } from '@/lib/ui-tokens'
 import { EmptyState } from './EmptyState'
 import { SftpSessionPanel } from './sftp/SftpSessionPanel'
+import type { OpenRemoteSessionInfo } from './sftp/SftpPowerDialogs'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 
 type SftpConnectionTab = {
   id: string
   label: string
+  sessionInfo?: OpenRemoteSessionInfo | null
 }
 
 interface SftpTabProps {
@@ -33,7 +36,16 @@ export function SftpTab({ host }: SftpTabProps) {
   const initialTab = createTab(host)
   const [tabs, setTabs] = useState<SftpConnectionTab[]>(() => [initialTab])
   const [activeTabId, setActiveTabId] = useState(() => initialTab.id)
+  const [pendingNavigatePath, setPendingNavigatePath] = useState<string | null>(null)
   const disconnectRef = useRef<Map<string, () => Promise<void>>>(new Map())
+
+  useEffect(() => {
+    return crossTabBridge.onAction('open-files-path', (action) => {
+      if (action.path) {
+        setPendingNavigatePath(action.path)
+      }
+    })
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -53,13 +65,35 @@ export function SftpTab({ host }: SftpTabProps) {
   }, [])
 
   const handleConnectionChange = useCallback(
-    (tabId: string, info: { connected: boolean; host?: string; port?: number; label?: string }) => {
+    (
+      tabId: string,
+      info: {
+        connected: boolean
+        host?: string
+        port?: number
+        label?: string
+        protocol?: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat'
+        sessionId?: string
+        currentDir?: string
+      },
+    ) => {
       setTabs((prev) =>
         prev.map((t) => {
           if (t.id !== tabId) return t
+          const label = info.label ?? (info.host ? `${info.host}:${info.port ?? 22}` : 'New connection')
           return {
             ...t,
-            label: info.label ?? (info.host ? `${info.host}:${info.port ?? 22}` : 'New connection'),
+            label,
+            sessionInfo:
+              info.connected && info.sessionId && info.protocol
+                ? {
+                    tabId,
+                    label,
+                    protocol: info.protocol,
+                    sessionId: info.sessionId,
+                    currentDir: info.currentDir || '/',
+                  }
+                : null,
           }
         }),
       )
@@ -170,17 +204,25 @@ export function SftpTab({ host }: SftpTabProps) {
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {tabs.map((tab) => (
-          <SftpSessionPanel
-            key={tab.id}
-            tabId={tab.id}
-            isActive={tab.id === activeTabId}
-            defaultHost={host}
-            onConnectionChange={(info) => handleConnectionChange(tab.id, info)}
-            onRegisterDisconnect={(fn) => registerDisconnect(tab.id, fn)}
-            onUnregisterDisconnect={() => unregisterDisconnect(tab.id)}
-          />
-        ))}
+        {tabs.map((tab) => {
+          const otherSessions = tabs
+            .filter((t) => t.id !== tab.id && t.sessionInfo)
+            .map((t) => t.sessionInfo!)
+          return (
+            <SftpSessionPanel
+              key={tab.id}
+              tabId={tab.id}
+              isActive={tab.id === activeTabId}
+              defaultHost={host}
+              otherSessions={otherSessions}
+              pendingNavigatePath={tab.id === activeTabId ? pendingNavigatePath : null}
+              onClearPendingNavigatePath={() => setPendingNavigatePath(null)}
+              onConnectionChange={(info) => handleConnectionChange(tab.id, info)}
+              onRegisterDisconnect={(fn) => registerDisconnect(tab.id, fn)}
+              onUnregisterDisconnect={() => unregisterDisconnect(tab.id)}
+            />
+          )
+        })}
       </div>
     </div>
   )

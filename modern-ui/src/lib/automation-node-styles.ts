@@ -53,6 +53,17 @@ import {
   Archive,
   Mail,
   Layers,
+  Zap,
+  Webhook,
+  FolderSearch,
+  Scissors,
+  Filter,
+  ArrowUpDown,
+  Sigma,
+  Fingerprint,
+  GitMerge,
+  HardDriveUpload,
+  Cloud,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -671,6 +682,126 @@ export const NODE_VISUAL_STYLES: Record<ActionType, NodeVisualStyle> = {
     hex: '#475569',
     category: 'integrations',
   },
+  TRIGGER_MANUAL: {
+    Icon: Zap,
+    badge: 'TRIGGER',
+    accentBar: 'from-amber-500 to-orange-500',
+    iconBg: 'bg-amber-500/15 ring-amber-500/35',
+    iconText: 'text-amber-600 dark:text-amber-400',
+    borderTint: 'border-amber-500/40 hover:border-amber-500/75',
+    hex: '#f59e0b',
+    category: 'triggers',
+  },
+  TRIGGER_CRON: {
+    Icon: Clock,
+    badge: 'CRON',
+    accentBar: 'from-emerald-500 to-teal-500',
+    iconBg: 'bg-emerald-500/15 ring-emerald-500/35',
+    iconText: 'text-emerald-600 dark:text-emerald-400',
+    borderTint: 'border-emerald-500/40 hover:border-emerald-500/75',
+    hex: '#10b981',
+    category: 'triggers',
+  },
+  TRIGGER_WEBHOOK: {
+    Icon: Webhook,
+    badge: 'WEBHOOK',
+    accentBar: 'from-violet-500 to-fuchsia-500',
+    iconBg: 'bg-violet-500/15 ring-violet-500/35',
+    iconText: 'text-violet-600 dark:text-violet-400',
+    borderTint: 'border-violet-500/40 hover:border-violet-500/75',
+    hex: '#8b5cf6',
+    category: 'triggers',
+  },
+  TRIGGER_FILE_WATCH: {
+    Icon: FolderSearch,
+    badge: 'WATCH',
+    accentBar: 'from-sky-500 to-blue-500',
+    iconBg: 'bg-sky-500/15 ring-sky-500/35',
+    iconText: 'text-sky-600 dark:text-sky-400',
+    borderTint: 'border-sky-500/40 hover:border-sky-500/75',
+    hex: '#0ea5e9',
+    category: 'triggers',
+  },
+  DATA_SPLIT: {
+    Icon: Scissors,
+    badge: 'SPLIT',
+    accentBar: 'from-teal-500 to-emerald-500',
+    iconBg: 'bg-teal-500/15 ring-teal-500/30',
+    iconText: 'text-teal-600 dark:text-teal-400',
+    borderTint: 'border-teal-500/30 hover:border-teal-500/60',
+    hex: '#14b8a6',
+    category: 'data',
+  },
+  DATA_FILTER: {
+    Icon: Filter,
+    badge: 'FILTER',
+    accentBar: 'from-cyan-500 to-sky-500',
+    iconBg: 'bg-cyan-500/15 ring-cyan-500/30',
+    iconText: 'text-cyan-600 dark:text-cyan-400',
+    borderTint: 'border-cyan-500/30 hover:border-cyan-500/60',
+    hex: '#06b6d4',
+    category: 'data',
+  },
+  DATA_SORT: {
+    Icon: ArrowUpDown,
+    badge: 'SORT',
+    accentBar: 'from-sky-500 to-indigo-500',
+    iconBg: 'bg-sky-500/15 ring-sky-500/30',
+    iconText: 'text-sky-600 dark:text-sky-400',
+    borderTint: 'border-sky-500/30 hover:border-sky-500/60',
+    hex: '#0ea5e9',
+    category: 'data',
+  },
+  DATA_AGGREGATE: {
+    Icon: Sigma,
+    badge: 'AGGREGATE',
+    accentBar: 'from-indigo-500 to-violet-500',
+    iconBg: 'bg-indigo-500/15 ring-indigo-500/30',
+    iconText: 'text-indigo-600 dark:text-indigo-400',
+    borderTint: 'border-indigo-500/30 hover:border-indigo-500/60',
+    hex: '#6366f1',
+    category: 'data',
+  },
+  DATA_DEDUPLICATE: {
+    Icon: Fingerprint,
+    badge: 'DEDUPE',
+    accentBar: 'from-amber-500 to-orange-500',
+    iconBg: 'bg-amber-500/15 ring-amber-500/30',
+    iconText: 'text-amber-600 dark:text-amber-400',
+    borderTint: 'border-amber-500/30 hover:border-amber-500/60',
+    hex: '#f59e0b',
+    category: 'data',
+  },
+  DATA_MERGE: {
+    Icon: GitMerge,
+    badge: 'MERGE',
+    accentBar: 'from-fuchsia-500 to-purple-500',
+    iconBg: 'bg-fuchsia-500/15 ring-fuchsia-500/30',
+    iconText: 'text-fuchsia-600 dark:text-fuchsia-400',
+    borderTint: 'border-fuchsia-500/30 hover:border-fuchsia-500/60',
+    hex: '#d946ef',
+    category: 'data',
+  },
+  SFTP_TRANSFER: {
+    Icon: HardDriveUpload,
+    badge: 'SFTP',
+    accentBar: 'from-emerald-500 to-cyan-600',
+    iconBg: 'bg-emerald-500/15 ring-emerald-500/30',
+    iconText: 'text-emerald-600 dark:text-emerald-400',
+    borderTint: 'border-emerald-500/30 hover:border-emerald-500/60',
+    hex: '#10b981',
+    category: 'integrations',
+  },
+  S3_OBJECT: {
+    Icon: Cloud,
+    badge: 'S3',
+    accentBar: 'from-orange-500 to-amber-600',
+    iconBg: 'bg-orange-500/15 ring-orange-500/30',
+    iconText: 'text-orange-600 dark:text-orange-400',
+    borderTint: 'border-orange-500/30 hover:border-orange-500/60',
+    hex: '#f97316',
+    category: 'integrations',
+  },
 }
 
 export interface NodeSummary {
@@ -1168,6 +1299,90 @@ export function getStepSummary(step: AutomationStep, sequenceNameById?: Map<stri
         chipTone: 'neutral',
         text: p.kafkaTopic?.trim() || p.kafkaBrokers || 'Configure Kafka',
         outputVar: p.kafkaSaveAs || 'kafkaResult',
+      }
+    case 'TRIGGER_MANUAL':
+      return {
+        chip: 'MANUAL',
+        chipTone: 'amber',
+        text: p.triggerSamplePayload?.trim() ? 'With sample payload' : 'Click Run to trigger',
+        outputVar: p.triggerSaveAs || 'triggerData',
+      }
+    case 'TRIGGER_CRON':
+      return {
+        chip: 'CRON',
+        chipTone: 'emerald',
+        text: p.triggerCronExpr?.trim() || '*/5 * * * *',
+        outputVar: p.triggerSaveAs || 'triggerData',
+      }
+    case 'TRIGGER_WEBHOOK':
+      return {
+        chip: p.triggerWebhookMethod || 'POST',
+        chipTone: 'violet',
+        text: `:${p.triggerWebhookPort || 8989}${p.triggerWebhookPath || '/hook/start'}`,
+        outputVar: p.triggerSaveAs || 'webhookPayload',
+      }
+    case 'TRIGGER_FILE_WATCH':
+      return {
+        chip: (p.triggerWatchEvents || 'add').toUpperCase(),
+        chipTone: 'blue',
+        text: p.triggerWatchPath?.trim() || p.triggerWatchPattern || 'Configure watch folder',
+        outputVar: p.triggerSaveAs || 'fileEvent',
+      }
+    case 'DATA_SPLIT':
+      return {
+        chip: 'SPLIT',
+        chipTone: 'emerald',
+        text: p.dataField ? `${p.dataInput || 'items'} → .${p.dataField}` : (p.dataInput || 'Split array'),
+        outputVar: p.dataSaveAs || 'splitItems',
+      }
+    case 'DATA_FILTER':
+      return {
+        chip: (p.dataOperator || 'eq').toUpperCase(),
+        chipTone: 'blue',
+        text: `${p.dataField || 'item'} ${p.dataOperator || 'eq'} ${p.dataValue ?? ''}`.trim(),
+        outputVar: p.dataSaveAs || 'filteredItems',
+      }
+    case 'DATA_SORT':
+      return {
+        chip: (p.dataSortDir || 'asc').toUpperCase(),
+        chipTone: 'blue',
+        text: `By ${p.dataField || 'value'}${p.dataSortNumeric ? ' (num)' : ''}`,
+        outputVar: p.dataSaveAs || 'sortedItems',
+      }
+    case 'DATA_AGGREGATE':
+      return {
+        chip: (p.dataAggOp || 'sum').toUpperCase(),
+        chipTone: 'violet',
+        text: p.dataGroupBy ? `${p.dataField || '*'} grouped by ${p.dataGroupBy}` : (p.dataField || 'All items'),
+        outputVar: p.dataSaveAs || 'aggResult',
+      }
+    case 'DATA_DEDUPLICATE':
+      return {
+        chip: 'UNIQUE',
+        chipTone: 'amber',
+        text: p.dataField ? `By key: ${p.dataField}` : 'By exact value',
+        outputVar: p.dataSaveAs || 'uniqueItems',
+      }
+    case 'DATA_MERGE':
+      return {
+        chip: (p.dataMergeMode || 'append').toUpperCase(),
+        chipTone: 'violet',
+        text: `${p.dataInput || 'A'} + ${p.dataInputB || 'B'}`,
+        outputVar: p.dataSaveAs || 'mergedItems',
+      }
+    case 'SFTP_TRANSFER':
+      return {
+        chip: (p.sftpOp || 'download').toUpperCase(),
+        chipTone: 'emerald',
+        text: p.sftpRemotePath?.trim() || p.sftpHost || 'Configure SFTP',
+        outputVar: p.sftpSaveAs || 'sftpResult',
+      }
+    case 'S3_OBJECT':
+      return {
+        chip: (p.s3Op || 'get').toUpperCase(),
+        chipTone: 'amber',
+        text: p.s3Bucket ? `s3://${p.s3Bucket}/${p.s3Key || ''}` : (p.s3Key || 'Configure S3'),
+        outputVar: p.s3SaveAs || 's3Result',
       }
     default: {
       const entry = catalogEntry(step.type)

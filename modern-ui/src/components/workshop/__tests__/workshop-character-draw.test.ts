@@ -237,4 +237,44 @@ describe('customizable elf drawing', () => {
       expect(equipped.filter(p => p.y < faceBottom), `${context}: face and hair remain unchanged`).toEqual(bare.filter(p => p.y < faceBottom))
     }
   })
+
+  it('contours tailored tops inside male and female silhouettes, preserves tucked belts, and shows short sleeves on tees', () => {
+    for (const gender of ['male', 'female'] as const) {
+      const bare = render(elf({ ...DEFAULT_APPEARANCE, gender, hairStyle: 'bald', starterHat: false }, 3))
+      const bareBounds = new Set(bare.map(p => `${p.x},${p.y}`))
+      for (const top of TOPS) {
+        const equipped = render({ ...elf({ ...DEFAULT_APPEARANCE, gender, hairStyle: 'bald', starterHat: false }, 3), shirtItem: markerItem(top) })
+        const garment = equipped.filter(p => p.color === ITEM_MARKER)
+        for (const pixel of garment) {
+          expect(bareBounds.has(`${pixel.x},${pixel.y}`), `${top.id}/${gender}: stays strictly within torso silhouette`).toBe(true)
+        }
+      }
+      // Tucked tops (e.g. NFC Shift Tee) keep the belt visible and expose skin forearms.
+      const tee = ITEM_BY_ID.get('nfc-shift-tee')!
+      const withTee = render({ ...elf({ ...DEFAULT_APPEARANCE, gender, hairStyle: 'bald', starterHat: false }, 3), shirtItem: tee })
+      expect(withTee.some(p => p.color === '#4b3930' || p.color === '#d6b566'), `${gender}: tucked tee keeps belt visible`).toBe(true)
+      const vest = ITEM_BY_ID.get('uhf-field-vest')!
+      const withVest = render({ ...elf({ ...DEFAULT_APPEARANCE, gender, hairStyle: 'bald', starterHat: false }, 3), shirtItem: vest })
+      expect(withVest.some(p => p.color === BASE_OUTFITS[0].coat), `${gender}: sleeveless vest keeps base coat sleeves`).toBe(true)
+    }
+  })
+
+  it('supports curly hair across bare, capped, and earwear fits with overhead earwear arches', () => {
+    expect(HAIR_STYLES).toContain('curly')
+    const base = elf({ ...DEFAULT_APPEARANCE, hairStyle: 'curly', starterHat: false }, 3)
+    const hairColors: string[] = Object.values(HAIR_COLORS[0])
+    const underCap = render({ ...base, hatItem: markerItem(ITEM_BY_ID.get('santa-hat')!) })
+    const curls = visible(underCap, p => hairColors.includes(p.color))
+    const eyeBottom = Math.max(...eyes(underCap).map(p => p.y + p.h))
+    expect(curls.some(p => p.y >= eyeBottom), 'curly hair peeks below caps').toBe(true)
+
+    for (const id of ['epc-winter-earmuffs', 'antenna-crew-headset']) {
+      const earwear = ITEM_BY_ID.get(id)!
+      const equipped = render({ ...base, hatItem: markerItem(earwear) })
+      const pieces = equipped.filter(p => p.color === ITEM_MARKER)
+      const eyeTop = Math.min(...eyes(equipped).map(p => p.y))
+      expect(Math.min(...pieces.map(p => p.y)), `${id}: band arches above the forehead`).toBeLessThan(eyeTop - 4)
+      expect(eyes(equipped), `${id}: keeps eyes clear`).toEqual(eyes(render(base)))
+    }
+  })
 })

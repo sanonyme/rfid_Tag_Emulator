@@ -50,6 +50,8 @@ export interface ParallelOverviewGridProps {
   onAddSequence: () => void
   onCloneSequence: (seqId: string) => void
   onDeleteSequence: (seqId: string) => void
+  onClearErrors?: (seqId: string) => void
+  onClearAllErrors?: () => void
 }
 
 export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
@@ -66,6 +68,8 @@ export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
   onAddSequence,
   onCloneSequence,
   onDeleteSequence,
+  onClearErrors,
+  onClearAllErrors,
 }: ParallelOverviewGridProps) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'active' | 'idle' | 'error'>('all')
@@ -93,7 +97,10 @@ export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
     return sequences.filter((seq) => {
-      if (q && !seq.name.toLowerCase().includes(q)) return false
+      if (q) {
+        const hay = `${seq.name} ${seq.folder ?? ''} ${(seq.tags ?? []).join(' ')}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
       const sum = summaries[seq.id]
       if (filter === 'active') return Boolean(sum?.active)
       if (filter === 'idle') return !sum?.active && sum?.status !== 'error'
@@ -154,6 +161,17 @@ export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
             ))}
           </div>
 
+          {errorCount > 0 && onClearAllErrors && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive hover:text-destructive-foreground"
+              onClick={onClearAllErrors}
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              Clear Errors ({errorCount})
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -279,6 +297,16 @@ export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
                         <span className="font-mono">
                           {seq.steps.length} {seq.steps.length === 1 ? 'node' : 'nodes'}
                         </span>
+                        {seq.folder && (
+                          <span className="rounded bg-muted px-1.5 py-px text-[10px] font-medium text-foreground/80">
+                            {seq.folder}
+                          </span>
+                        )}
+                        {(seq.tags ?? []).slice(0, 3).map((tag) => (
+                          <span key={tag} className="rounded bg-primary/10 px-1.5 py-px font-mono text-[10px] text-primary">
+                            #{tag}
+                          </span>
+                        ))}
                         {sum && sum.iterations > 0 && (
                           <>
                             <span>·</span>
@@ -413,7 +441,7 @@ export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
                   {/* Last Activity / Error Line */}
                   <div
                     className={cn(
-                      'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-[10.5px] truncate',
+                      'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-[10.5px] min-w-0',
                       sum?.lastError
                         ? 'bg-destructive/10 text-destructive'
                         : 'bg-muted/35 text-muted-foreground',
@@ -421,9 +449,19 @@ export const ParallelOverviewGrid = memo(function ParallelOverviewGrid({
                     title={sum?.lastError || sum?.lastLogLine || 'No runs yet'}
                   >
                     <Activity className="h-3 w-3 shrink-0 opacity-70" />
-                    <span className="truncate">
+                    <span className="min-w-0 flex-1 truncate">
                       {sum?.lastError || sum?.lastLogLine || 'Ready — toggle Active or click Run Once'}
                     </span>
+                    {sum?.lastError && onClearErrors && (
+                      <button
+                        type="button"
+                        onClick={() => onClearErrors(seq.id)}
+                        className="shrink-0 rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                        title="Clear error state and error logs for this workflow"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
 
                   {/* Footer Actions */}

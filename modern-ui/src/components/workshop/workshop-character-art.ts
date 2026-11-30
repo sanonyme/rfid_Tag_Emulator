@@ -116,8 +116,9 @@ function armFrame(hand: number, front: boolean, lift = 0): readonly string[] {
     for (let y = 14; y <= wristY + 1; y++) {
       const x = y <= 17 ? Math.round(shoulder + (elbow - shoulder) * (y - 14) / 3) : Math.round(elbow + (hand - elbow) * Math.min(1, (y - 17) / (wristY - 17)))
       for (let dx = -1; dx <= 2; dx++) dot(x + dx, y, 'o')
-      if (y < wristY - 2) { dot(x, y, front ? 'H' : 'c'); dot(x + 1, y, 'C') }
-      else if (y === wristY - 2) { dot(x, y, 'c'); dot(x + 1, y, 'C') }
+      if (y <= 16) { dot(x, y, front ? 'H' : 'c'); dot(x + 1, y, 'C') }
+      else if (y < wristY - 2) { dot(x, y, front ? 'F' : 'g'); dot(x + 1, y, 'f') }
+      else if (y === wristY - 2) { dot(x, y, 'u'); dot(x + 1, y, 'U') }
       else if (y <= wristY) { dot(x, y, 'S'); dot(x + 1, y, 's') }
     }
   })
@@ -164,6 +165,37 @@ const HAIR: Record<HairStyle, { back: readonly string[]; front: readonly string[
   swept: {
     back: characterFrame(['..hhhhhhhh..', '.hHHHHHHHHh.', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', '.hHHHHHHHhh.', '.hHHHHHHhh..', '..hhhhhh....'], 4, 2),
     front: characterFrame(['.....hhhh...', '...hhAHHHhh.', '..hAAAHHHHHh', '.hAAAHHHHHHh', 'hAAHHHHHHHh.', 'hHHHHhhhHHh.', '.hHHh...hh..', '.hHh........', '..hh........'], 4, 0),
+  },
+  curly: {
+    back: characterFrame([
+      '...hh.hhh.hh..',
+      '.hhHHAHHHAHHh.',
+      'hHHAHHhHHAHHHh',
+      'hHHhHHAHHhHHHh',
+      'hHHAHHhHHAHHHh',
+      'hHHhHHHHHHhHHh',
+      'hHHAHHHHHHhHHh',
+      'hHHhHHHHHHhHH.',
+      'hHHAHHHHHHhH..',
+      '.hHHhHHHHHhh..',
+      'hHHAhHHHHh....',
+      '.hHHh.hhh.....',
+      '..hh..........',
+    ], 3, 1),
+    front: characterFrame([
+      '....hh..hh....',
+      '..hhAHhhAHhh..',
+      '.hHAAHhHAAHHh.',
+      'hHHAhHHAHhAHHh',
+      'hHHhHAHHhHAHHh',
+      'hHHAhHhhHhAHh.',
+      'hHHh.hhh.hhh..',
+      '.hHAh.........',
+      'hHHh..........',
+      '.hHAh.........',
+      'hHHh..........',
+      '.hhh..........',
+    ], 3, 0),
   },
   bob: {
     back: characterFrame(['..hhhhhhhhh.', '.hHHHHHHHHhh', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', 'hHHHHHHHHHhh', '.hhhhhhhhhh.'], 4, 2),

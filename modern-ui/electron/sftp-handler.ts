@@ -24,6 +24,11 @@ export function getActiveSftpSessionId(): string | null {
   return keys.length > 0 ? keys[keys.length - 1]! : null
 }
 
+export function getSftpSessionRaw(sessionId: string): { client: Client; sftp: SFTPWrapper } | null {
+  const s = sessions.get(sessionId)
+  return s ? { client: s.client, sftp: s.sftp } : null
+}
+
 function getSession(sessionId: string): SftpSession | null {
   return sessions.get(sessionId) ?? null
 }

@@ -73,6 +73,8 @@ import {
 import {
   dbConnect,
   dbDisconnect,
+  dbSwitchSession,
+  dbListActiveSessions,
   dbListDatabases,
   dbGetTables,
   dbGetTableData,
@@ -91,6 +93,30 @@ import {
   dbImportRows,
   type DbConnectOptions,
 } from './db-handler.js'
+import {
+  dbGetProcesslist,
+  dbKillQuery,
+  dbGetDiskUsage,
+  dbGetFullSchemaForDiff,
+  dbFetchForeignRow,
+  dbExecBatchTransaction,
+  dbRunMultiQuery,
+  dbDumpTablesSql,
+  dbRestoreSqlContent,
+} from './db-extended-handler.js'
+import {
+  sftpGrep,
+  sftpArchiveOp,
+  sftpTailStart,
+  sftpTailStop,
+  sftpDiskUsage,
+  s3DiskUsage,
+  sftpCreateSymlink,
+  s3PresignUrl,
+  filesCrossCopy,
+  runAutomationSftpTransfer,
+  runAutomationS3Op,
+} from './files-extended-handler.js'
 import {
   streamDatabaseCsvToFolder,
   streamDatabaseSqlToFile,
@@ -677,10 +703,49 @@ app.whenReady().then(() => {
     },
   )
 
-  ipcMain.handle('db-disconnect', async () => {
-    console.log('DB: Disconnect request')
-    return dbDisconnect()
+  ipcMain.handle('db-disconnect', async (_event, sessionId?: string) => {
+    console.log('DB: Disconnect request', sessionId ?? '(active)')
+    return dbDisconnect(sessionId)
   })
+
+  ipcMain.handle('db-switch-session', async (_event, sessionId: string) => dbSwitchSession(sessionId))
+  ipcMain.handle('db-list-active-sessions', async () => dbListActiveSessions())
+  ipcMain.handle('db-get-processlist', async (_event, sessionId?: string) => dbGetProcesslist(sessionId))
+  ipcMain.handle('db-kill-query', async (_event, pid: number | string, sessionId?: string) =>
+    dbKillQuery(pid, sessionId),
+  )
+  ipcMain.handle('db-get-disk-usage', async (_event, database?: string, sessionId?: string) =>
+    dbGetDiskUsage(database, sessionId),
+  )
+  ipcMain.handle('db-get-full-schema-diff', async (_event, database: string, sessionId?: string) =>
+    dbGetFullSchemaForDiff(database, sessionId),
+  )
+  ipcMain.handle(
+    'db-fetch-foreign-row',
+    async (_event, database: string, table: string, column: string, value: unknown, sessionId?: string) =>
+      dbFetchForeignRow(database, table, column, value, sessionId),
+  )
+  ipcMain.handle(
+    'db-exec-batch-tx',
+    async (_event, database: string, statements: Array<{ sql: string; params?: unknown[] }>, sessionId?: string) =>
+      dbExecBatchTransaction(database, statements, sessionId),
+  )
+  ipcMain.handle('db-run-multi-query', async (_event, script: string, database?: string, sessionId?: string) =>
+    dbRunMultiQuery(script, database, sessionId),
+  )
+  ipcMain.handle(
+    'db-dump-tables-sql',
+    async (
+      _event,
+      database: string,
+      tables: string[],
+      opts?: { includeSchema?: boolean; includeData?: boolean; maxRowsPerTable?: number },
+      sessionId?: string,
+    ) => dbDumpTablesSql(database, tables, opts, sessionId),
+  )
+  ipcMain.handle('db-restore-sql-content', async (_event, database: string, sqlContent: string, sessionId?: string) =>
+    dbRestoreSqlContent(database, sqlContent, sessionId),
+  )
 
   ipcMain.handle('db-list-databases', async () => {
     return dbListDatabases()
@@ -1618,6 +1683,47 @@ app.whenReady().then(() => {
   ipcMain.handle('automation-mqtt-op', (_event, payload) => runMqttOp(payload))
   ipcMain.handle('automation-redis-op', (_event, payload) => runRedisOp(payload))
   ipcMain.handle('automation-kafka-op', (_event, payload) => runKafkaOp(payload))
+  ipcMain.handle('automation-sftp-transfer', (_event, payload) => runAutomationSftpTransfer(payload))
+  ipcMain.handle('automation-s3-op', (_event, payload) => runAutomationS3Op(payload))
+
+  // Extended Files Tab Handlers (Grep, Remote Archive, Live Tail, Disk Usage, Symlink, S3 Presign, Cross-Copy)
+  ipcMain.handle('sftp-grep', (_event, sessionId: string, dirPath: string, query: string, opts?: { regex?: boolean; caseSensitive?: boolean; maxMatches?: number }) =>
+    sftpGrep(sessionId, dirPath, query, opts),
+  )
+  ipcMain.handle('sftp-archive-op', (_event, sessionId: string, payload: { op: 'compress' | 'extract'; paths: string[]; destPath: string; format?: 'tar.gz' | 'zip' }) =>
+    sftpArchiveOp(sessionId, payload),
+  )
+  ipcMain.handle('sftp-tail-start', (event, sessionId: string, tailId: string, remotePath: string, initialLines?: number) =>
+    sftpTailStart(
+      sessionId,
+      tailId,
+      remotePath,
+      initialLines ?? 120,
+      (chunk) => {
+        if (!event.sender.isDestroyed()) event.sender.send('sftp-tail-data', { tailId, chunk })
+      },
+      (reason) => {
+        if (!event.sender.isDestroyed()) event.sender.send('sftp-tail-end', { tailId, reason })
+      },
+    ),
+  )
+  ipcMain.handle('sftp-tail-stop', (_event, tailId: string) => {
+    sftpTailStop(tailId)
+    return { ok: true as const }
+  })
+  ipcMain.handle('sftp-disk-usage', (_event, sessionId: string, dirPath: string) =>
+    sftpDiskUsage(sessionId, dirPath),
+  )
+  ipcMain.handle('s3-disk-usage', (_event, sessionId: string, dirPath: string) =>
+    s3DiskUsage(sessionId, dirPath),
+  )
+  ipcMain.handle('sftp-create-symlink', (_event, sessionId: string, targetPath: string, linkPath: string) =>
+    sftpCreateSymlink(sessionId, targetPath, linkPath),
+  )
+  ipcMain.handle('s3-presign-url', (_event, sessionId: string, remotePath: string, expiresInSec?: number) =>
+    s3PresignUrl(sessionId, remotePath, expiresInSec),
+  )
+  ipcMain.handle('files-cross-copy', (_event, payload) => filesCrossCopy(payload))
 
   // Admin Shell/Terminal IPC handlers (node-pty, multi-tab support)
   ipcMain.on('shell-start', (event, sessionId: string, cols: number = 80, rows: number = 24) => {

@@ -85,4 +85,18 @@ describe('categorized bag and wardrobe', () => {
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Letter text' })).toBeNull())
     expect(onWriteLetter).toHaveBeenCalledTimes(2)
   })
+
+  it('offers Curly hair in My elf and try-on previews mounts in the Bag', () => {
+    const { profile, props, view, onAppearance } = setup('character')
+    fireEvent.click(screen.getByRole('button', { name: 'Haircut: Curly' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save look' }))
+    expect(onAppearance).toHaveBeenCalledWith({ ...profile.appearance, hairStyle: 'curly' })
+
+    addToBag(profile, 'john-deer-tractor', 'present')
+    view.rerender(<WorkshopBag {...props} initialTab="bag" />)
+    fireEvent.click(screen.getByRole('tab', { name: /^Bag/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Companions/ }))
+    expect(screen.getByRole('button', { name: /^John Deer Tractor,/ })).toBeVisible()
+    expect(screen.getByText(/Try-on preview/)).toBeVisible()
+  })
 })

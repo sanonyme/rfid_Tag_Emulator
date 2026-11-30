@@ -6,7 +6,7 @@
  */
 import type { ActionType } from './automation-types'
 
-export type NodeCategory = 'integrations' | 'data' | 'flow' | 'utility' | 'system' | 'devices' | 'edge'
+export type NodeCategory = 'triggers' | 'integrations' | 'data' | 'flow' | 'utility' | 'system' | 'devices' | 'edge'
 
 export interface NodeCatalogEntry {
   type: ActionType
@@ -20,6 +20,7 @@ export interface NodeCatalogEntry {
 }
 
 export const NODE_CATEGORY_META: Record<NodeCategory, { label: string; order: number }> = {
+  triggers: { label: 'Triggers', order: -1 },
   integrations: { label: 'Integrations & Net', order: 0 },
   data: { label: 'Data & Pipeline', order: 1 },
   flow: { label: 'Flow Control', order: 2 },
@@ -30,7 +31,15 @@ export const NODE_CATEGORY_META: Record<NodeCategory, { label: string; order: nu
 }
 
 export const NODE_CATALOG: NodeCatalogEntry[] = [
+  // On-Canvas Triggers (n8n-style start nodes)
+  { type: 'TRIGGER_MANUAL', label: 'Manual Trigger', category: 'triggers', description: 'Start a workflow manually with an optional sample JSON payload', keywords: ['trigger', 'start', 'manual', 'play', 'entry'] },
+  { type: 'TRIGGER_CRON', label: 'Schedule (Cron) Trigger', category: 'triggers', description: 'Run this workflow automatically on a 5-field cron schedule', keywords: ['trigger', 'cron', 'schedule', 'timer', 'interval', 'nightly'] },
+  { type: 'TRIGGER_WEBHOOK', label: 'Webhook Trigger', category: 'triggers', description: 'Listen for incoming HTTP webhook calls and pass payload downstream', keywords: ['trigger', 'webhook', 'http', 'endpoint', 'listener', 'api'] },
+  { type: 'TRIGGER_FILE_WATCH', label: 'File Watch Trigger', category: 'triggers', description: 'Trigger automatically when files are added or modified in a folder', keywords: ['trigger', 'file', 'watch', 'folder', 'fs', 'monitor'] },
+
   // Integrations & Net
+  { type: 'SFTP_TRANSFER', label: 'SFTP Transfer', category: 'integrations', description: 'Upload, download, list, delete, or mkdir over SFTP using saved Files Tab credentials', keywords: ['sftp', 'ssh', 'file', 'upload', 'download', 'remote', 'transfer'] },
+  { type: 'S3_OBJECT', label: 'S3 Object Storage', category: 'integrations', description: 'Get, put, list, delete, or generate presigned links for S3 / MinIO / R2 objects', keywords: ['s3', 'aws', 'bucket', 'minio', 'r2', 'object', 'presign', 'storage'] },
   { type: 'HTTP_REQUEST', label: 'HTTP Request', category: 'integrations', description: 'Call any REST API with Bearer/Basic/API Key auth; capture headers & JSON', keywords: ['rest', 'api', 'get', 'post', 'fetch', 'bearer', 'auth', 'json'] },
   { type: 'SSH_EXEC', label: 'SSH Command', category: 'integrations', description: 'Execute remote commands on any Linux/Unix server over SSH', keywords: ['ssh', 'remote', 'server', 'linux', 'exec', 'deploy', 'bash'] },
   { type: 'PING_PORT', label: 'Health / Port Probe', category: 'integrations', description: 'Check TCP port reachability, HTTP health status, or DNS resolution', keywords: ['ping', 'port', 'health', 'check', 'dns', 'tcp', 'uptime', 'latency'] },
@@ -43,6 +52,12 @@ export const NODE_CATALOG: NodeCatalogEntry[] = [
   { type: 'SET_VARIABLE', label: 'Set Variable', category: 'data', description: 'Assign a typed value to a variable', keywords: ['assign', 'let', 'const', 'store'] },
   { type: 'TRANSFORM', label: 'Transform', category: 'data', description: 'Reshape text, numbers, JSON, regex, Base64, URL, or EPC data', keywords: ['map', 'convert', 'uppercase', 'round', 'replace', 'regex', 'base64', 'json'] },
   { type: 'CSV_JSON', label: 'CSV & JSON Pipeline', category: 'data', description: 'Convert CSV↔JSON, filter, sort, map, aggregate (sum/avg/min/max), or merge', keywords: ['csv', 'json', 'filter', 'sort', 'aggregate', 'sum', 'table', 'pipeline'] },
+  { type: 'DATA_SPLIT', label: 'Split Out Items', category: 'data', description: 'Extract or flatten a nested array field into an item list with optional limit', keywords: ['split', 'flatten', 'items', 'array', 'n8n', 'extract', 'data'] },
+  { type: 'DATA_FILTER', label: 'Filter Items', category: 'data', description: 'Keep array items matching a visual field/operator/value rule', keywords: ['filter', 'where', 'match', 'array', 'items', 'n8n', 'data'] },
+  { type: 'DATA_SORT', label: 'Sort Items', category: 'data', description: 'Sort JSON array items ascending or descending by field (text or numeric)', keywords: ['sort', 'order', 'asc', 'desc', 'array', 'n8n', 'data'] },
+  { type: 'DATA_AGGREGATE', label: 'Aggregate / Summarize', category: 'data', description: 'Compute sum, avg, min, max, count, unique, join, or group-by counts', keywords: ['aggregate', 'sum', 'avg', 'count', 'group', 'summarize', 'n8n', 'data'] },
+  { type: 'DATA_DEDUPLICATE', label: 'Remove Duplicates', category: 'data', description: 'Remove duplicate rows from a JSON array by key field or deep value', keywords: ['deduplicate', 'unique', 'distinct', 'duplicates', 'n8n', 'data'] },
+  { type: 'DATA_MERGE', label: 'Merge Datasets', category: 'data', description: 'Combine two arrays or objects via append, zip, join-by-key, or shallow merge', keywords: ['merge', 'join', 'combine', 'concat', 'zip', 'n8n', 'data'] },
   { type: 'CRYPTO_HASH', label: 'Hash / HMAC / JWT', category: 'data', description: 'Compute SHA-256/512/MD5, HMAC signatures, decode JWTs, or make tokens', keywords: ['hash', 'sha256', 'md5', 'hmac', 'jwt', 'token', 'crypto', 'sign'] },
   { type: 'DATETIME', label: 'Date & Time', category: 'data', description: 'Get current timestamp, add/subtract intervals, diff dates, or format', keywords: ['date', 'time', 'now', 'iso', 'add', 'diff', 'format', 'clock'] },
   { type: 'GENERATE', label: 'Generate Value', category: 'data', description: 'Make a UUID, timestamp, random int/hex, UPC, or SGTIN-96 EPC', keywords: ['uuid', 'random', 'timestamp', 'hex', 'upc', 'epc'] },

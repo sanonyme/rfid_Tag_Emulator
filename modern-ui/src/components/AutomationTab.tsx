@@ -1,9 +1,8 @@
-import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence, Reorder } from 'framer-motion'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import {
   Dialog,
   DialogContent,
@@ -17,7 +16,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from './ui/tooltip'
-import { ScrollArea } from './ui/scroll-area'
 import {
   Select,
   SelectContent,
@@ -37,12 +35,9 @@ import {
   GripVertical,
   ListOrdered,
   ChevronUp,
-  RotateCcw,
   Upload,
   Download,
-  Maximize2,
   Braces,
-  ChevronRight,
   Sparkles,
   PanelLeftClose,
   PanelLeftOpen,
@@ -69,6 +64,11 @@ import {
   Share2,
   Workflow,
   LayoutGrid,
+  KeyRound,
+  GitCompare,
+  ArrowLeft,
+  Folder,
+  Tag,
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { useEdgeSession } from '@/contexts/EdgeSessionContext'
@@ -119,7 +119,6 @@ import {
   updateExecution,
   snapshotLog,
   formatDuration,
-  formatRelativeTime,
   type ExecutionRecord,
   type ExecutionStatus,
 } from '@/lib/automation-executions'
@@ -252,12 +251,33 @@ import { AutomationTriggersDialog, loadSavedTriggers, TRIGGERS_STORAGE_KEY } fro
 import { AutomationVaultDialog } from './automation/AutomationVaultDialog'
 import { AutomationPromptModal, type PromptRequestState } from './automation/AutomationPromptModal'
 import { AutomationCanvas, type EditorTool } from './automation/AutomationCanvas'
-import { NodeDataInspector } from './automation/NodeDataInspector'
-import { RunTimelinePanel } from './automation/RunTimelinePanel'
+import { ExecutionInspectorTabs } from './automation/ExecutionInspectorTabs'
+import {
+  classifyLogLine,
+  clearErrorNodeIo,
+  clearErrorTelemetry,
+  countErrorLogLines,
+  countFailedNodes,
+  stripErrorLogLines,
+  type ExecutionInspectorTab,
+} from '@/lib/automation-log-utils'
 import { CommandPalette, type CommandPaletteAction } from './automation/CommandPalette'
 import { ExpressionPlaygroundDialog } from './automation/ExpressionPlaygroundDialog'
 import { WorkflowVersionsDialog } from './automation/WorkflowVersionsDialog'
 import { ScheduleCalendarDialog } from './automation/ScheduleCalendarDialog'
+import { AutomationCredentialsDialog } from './automation/AutomationCredentialsDialog'
+import { RunDiffDialog } from './automation/RunDiffDialog'
+import { AiWorkflowGeneratorDialog } from './automation/AiWorkflowGeneratorDialog'
+import {
+  resolveCredentialParams,
+  runDataAggregateNode,
+  runDataDeduplicateNode,
+  runDataFilterNode,
+  runDataMergeNode,
+  runDataSortNode,
+  runDataSplitNode,
+} from '@/lib/automation-data-nodes'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 import { RunStatsDialog } from './automation/RunStatsDialog'
 import { ShareCodeDialog } from './automation/ShareCodeDialog'
 import {
@@ -422,159 +442,6 @@ function VariableListBody({
   )
 }
 
-const VariableInspector = memo(function VariableInspector({
-  vars,
-  open,
-  onToggle,
-  onReset,
-  onExpand,
-  isRunning,
-  activeTab,
-  onTabChange,
-  inspectedStep,
-  inspectedIo,
-  onPinOutput,
-  onUnpinOutput,
-}: {
-  vars: AutomationVars
-  open: boolean
-  onToggle: () => void
-  onReset: () => void
-  onExpand: () => void
-  isRunning: boolean
-  activeTab: 'vars' | 'node-data'
-  onTabChange: (t: 'vars' | 'node-data') => void
-  inspectedStep: AutomationStep | null
-  inspectedIo?: NodeIoRecord
-  onPinOutput: (stepId: string, output: Record<string, string>) => void
-  onUnpinOutput: (stepId: string) => void
-}) {
-  const entries = Object.entries(vars)
-
-  return (
-    <div className="shrink-0 rounded-xl border border-border/50 bg-muted/10 overflow-hidden">
-      <div className="flex w-full items-center gap-1 px-3 py-2">
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left focus:outline-none select-none hover:bg-accent/30 rounded -mx-1 px-1 py-0.5"
-        >
-          <Braces className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            {activeTab === 'vars' ? 'Variables' : 'Node Data'}
-          </span>
-          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
-            {activeTab === 'vars'
-              ? entries.length
-              : inspectedIo
-                ? Object.keys(inspectedIo.output).length
-                : 0}
-          </span>
-          {isRunning && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse-slow" title="Updating live" />}
-          <ChevronRight className={cn('ml-auto h-4 w-4 text-muted-foreground transition-transform', open && 'rotate-90')} />
-        </button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              disabled={isRunning}
-              onClick={onReset}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus:outline-none select-none"
-              aria-label="Reset variables"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="left" className="max-w-[14rem] text-xs">
-            Reset variables to connection defaults (host, ports)
-          </TooltipContent>
-        </Tooltip>
-      </div>
-      {open && (
-        <div className="border-t border-border/40">
-          <div className="flex items-center gap-1 border-b border-border/40 bg-background/30 px-2.5 py-1">
-            <button
-              type="button"
-              onClick={() => onTabChange('vars')}
-              className={cn(
-                'rounded px-2 py-0.5 text-[10px] font-medium transition-colors',
-                activeTab === 'vars'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              Variables ({entries.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => onTabChange('node-data')}
-              className={cn(
-                'rounded px-2 py-0.5 text-[10px] font-medium transition-colors',
-                activeTab === 'node-data'
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              Node data
-            </button>
-          </div>
-          {activeTab === 'vars' ? (
-            <div
-              className={cn(
-                'group/expand relative transition-shadow',
-                'ring-1 ring-transparent hover:ring-border/80 hover:shadow-sm',
-              )}
-            >
-              <div className="max-h-[min(28vh,200px)] overflow-y-auto overscroll-contain">
-                <div className="space-y-0.5 px-1 py-1 pb-2 pr-11">
-                  <VariableListBody vars={vars} />
-                </div>
-              </div>
-              <div
-                className={cn(
-                  'pointer-events-none absolute right-1.5 top-1.5 z-10 flex flex-row items-start gap-1',
-                  'opacity-60 sm:scale-95 sm:opacity-0',
-                  'sm:group-hover/expand:scale-100 sm:group-hover/expand:opacity-100',
-                  'transition-all duration-200 ease-out',
-                )}
-              >
-                <Tooltip delayDuration={400}>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="icon"
-                      className="pointer-events-auto h-7 w-7 shrink-0 rounded-md border border-border/60 bg-background/90 shadow-sm backdrop-blur-sm hover:bg-accent"
-                      aria-label="Expand variables"
-                      onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        onExpand()
-                      }}
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="left" className="text-xs">Expand variables</TooltipContent>
-                </Tooltip>
-              </div>
-            </div>
-          ) : (
-            <div className="max-h-[min(32vh,250px)] overflow-y-auto overscroll-contain">
-              <NodeDataInspector
-                step={inspectedStep}
-                io={inspectedIo}
-                onPinOutput={onPinOutput}
-                onUnpinOutput={onUnpinOutput}
-              />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-})
-
 function ExecutionStatusIcon({ status, className }: { status: ExecutionStatus; className?: string }) {
   switch (status) {
     case 'running':
@@ -595,16 +462,7 @@ const EXECUTION_STATUS_LABEL: Record<ExecutionStatus, string> = {
   stopped: 'Stopped',
 }
 
-function classifyLogLine(line: string): 'error' | 'warn' | 'success' | 'step' | 'normal' {
-  if (/error|failed|✖|exception/i.test(line)) return 'error'
-  if (/⚠|warn|retry|skipped|stopped/i.test(line)) return 'warn'
-  if (/completed successfully|succeeded|✓|ok\b|success/i.test(line)) return 'success'
-  if (/▶|◇|⌥|🎲|⚡|↳|↩|--- Loop/i.test(line)) return 'step'
-  return 'normal'
-}
-
 type LeftSidebarTab = 'sequences' | 'nodes' | 'templates'
-type LogFilter = 'all' | 'errors' | 'steps'
 
 export function AutomationTab({
   emulator,
@@ -649,7 +507,6 @@ export function AutomationTab({
 
   const [leftTab, setLeftTab] = useState<LeftSidebarTab>('sequences')
   const [seqSearch, setSeqSearch] = useState('')
-  const [logFilter, setLogFilter] = useState<LogFilter>('all')
 
   // Live validation across sequences
   const validationIssues = useMemo(
@@ -700,7 +557,7 @@ export function AutomationTab({
   const [studioSection, setStudioSection] = useState<AutomationStudioSection>(() => loadStudioSection())
   useEffect(() => { saveStudioSection(studioSection) }, [studioSection])
   const [parallelViewMode, setParallelViewMode] = useState<'canvas' | 'overview'>('canvas')
-  const [parallelDrawerTab, setParallelDrawerTab] = useState<'logs' | 'vars' | 'node-data' | 'runs'>('logs')
+  const [parallelDrawerTab, setParallelDrawerTab] = useState<ExecutionInspectorTab>('logs')
 
   const [parallelConfigs, setParallelConfigs] = useState<Record<string, ParallelWorkflowConfig>>(() =>
     loadParallelConfigs(),
@@ -786,8 +643,6 @@ export function AutomationTab({
   const nodeStatsRef = useRef<NodeStats>(loadNodeStats())
   const [nodeStats, setNodeStats] = useState<NodeStats>(() => nodeStatsRef.current)
   const insightsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [inspectorTab, setInspectorTab] = useState<'vars' | 'node-data'>('vars')
-  const [rightLogTab, setRightLogTab] = useState<'log' | 'timeline'>('log')
   const [heatmapEnabled, setHeatmapEnabled] = useState<boolean>(() => localStorage.getItem('automation-heatmap') === '1')
   useEffect(() => { localStorage.setItem('automation-heatmap', heatmapEnabled ? '1' : '0') }, [heatmapEnabled])
 
@@ -981,8 +836,161 @@ export function AutomationTab({
     [envProfiles, activeProfileId],
   )
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false)
+  const [credentialsDialogOpen, setCredentialsDialogOpen] = useState(false)
+  const [runDiffDialogOpen, setRunDiffDialogOpen] = useState(false)
+  const [aiBuilderDialogOpen, setAiBuilderDialogOpen] = useState(false)
+  const [subWorkflowStack, setSubWorkflowStack] = useState<string[]>([])
   const [sequenceIoSeqId, setSequenceIoSeqId] = useState<string | null>(null)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+
+  // Listen for Cross-Tab Synergy dispatches ("Automate Query" from DB tab, "Automate File" from Files tab, AI inserts)
+  useEffect(() => {
+    const appendAndSelect = (newSeqs: AutomationSequence[], switchToParallel?: boolean) => {
+      if (newSeqs.length === 0) return
+      setSequences((prev) => normalizeSequences([...prev, ...newSeqs]))
+      setSelectedSequenceId(newSeqs[0]!.id)
+      if (switchToParallel) {
+        setStudioSection('parallel')
+        setParallelViewMode('canvas')
+      }
+    }
+
+    const unsubDb = crossTabBridge.onAction('automate-db-query', (action) => {
+      const idBase = `ct-db-${Date.now().toString(36)}`
+      const seq: AutomationSequence = {
+        id: `seq-${idBase}`,
+        name: action.name || `DB Query (${action.database || 'default'})`,
+        order: 0,
+        folder: 'From DB Tab',
+        tags: ['database', 'sql'],
+        steps: [
+          {
+            id: `${idBase}-1`,
+            type: 'TRIGGER_MANUAL',
+            name: 'Manual Trigger',
+            position: { x: 60, y: 140 },
+            params: { ...defaultParamsForType('TRIGGER_MANUAL') },
+          },
+          {
+            id: `${idBase}-2`,
+            type: 'DB_QUERY',
+            name: action.name || 'Run SQL Query',
+            position: { x: 400, y: 140 },
+            params: {
+              ...defaultParamsForType('DB_QUERY'),
+              dbSql: action.sql,
+              dbDatabase: action.database ?? '',
+              dbSaveAs: 'queryResult',
+            },
+          },
+          {
+            id: `${idBase}-3`,
+            type: 'NOTIFY',
+            name: 'Notify Result',
+            position: { x: 740, y: 140 },
+            params: {
+              ...defaultParamsForType('NOTIFY'),
+              notifyTitle: 'SQL Query Complete',
+              notifyMessage: '{{queryResult}}',
+              notifyLevel: 'success',
+            },
+          },
+        ],
+        edges: [
+          { id: `${idBase}-e1`, from: `${idBase}-1`, to: `${idBase}-2`, sourceHandle: 'out' },
+          { id: `${idBase}-e2`, from: `${idBase}-2`, to: `${idBase}-3`, sourceHandle: 'out' },
+        ],
+        frames: [],
+      }
+      appendAndSelect([seq])
+      toast.success(`Created workflow "${seq.name}" from DB Tab`)
+    })
+
+    const unsubFile = crossTabBridge.onAction('automate-file-path', (action) => {
+      const idBase = `ct-file-${Date.now().toString(36)}`
+      const isS3 = action.protocol === 's3' || action.protocol === 's3compat'
+      const fileName = action.remotePath.split('/').pop() || action.remotePath
+      const transferStep: AutomationStep = isS3
+        ? {
+            id: `${idBase}-2`,
+            type: 'S3_OBJECT',
+            name: `S3 Get ${fileName}`,
+            position: { x: 400, y: 140 },
+            params: {
+              ...defaultParamsForType('S3_OBJECT'),
+              s3Op: action.isFolder ? 'list' : 'get',
+              s3Bucket: action.connection && 'bucket' in action.connection ? (action.connection.bucket ?? '') : '',
+              s3Region: action.connection && 'region' in action.connection ? (action.connection.region ?? 'eu-west-1') : 'eu-west-1',
+              s3Endpoint: action.connection && 'endpoint' in action.connection ? (action.connection.endpoint ?? '') : '',
+              s3Key: action.remotePath.replace(/^\/+/, ''),
+              s3SaveAs: 'fileData',
+            },
+          }
+        : {
+            id: `${idBase}-2`,
+            type: 'SFTP_TRANSFER',
+            name: `SFTP ${action.isFolder ? 'List' : 'Download'} ${fileName}`,
+            position: { x: 400, y: 140 },
+            params: {
+              ...defaultParamsForType('SFTP_TRANSFER'),
+              sftpOp: action.isFolder ? 'list' : 'download',
+              sftpHost: action.connection && 'host' in action.connection ? (action.connection.host ?? '') : '',
+              sftpPort:
+                action.connection && 'port' in action.connection
+                  ? parseInt(String(action.connection.port || 22), 10) || 22
+                  : 22,
+              sftpUser: action.connection && 'user' in action.connection ? (action.connection.user ?? '') : '',
+              sftpRemotePath: action.remotePath,
+              sftpSaveAs: 'fileData',
+            },
+          }
+      const seq: AutomationSequence = {
+        id: `seq-${idBase}`,
+        name: `Automate ${fileName}`,
+        order: 0,
+        folder: 'From Files Tab',
+        tags: [isS3 ? 's3' : 'sftp', 'files'],
+        steps: [
+          {
+            id: `${idBase}-1`,
+            type: 'TRIGGER_MANUAL',
+            name: 'Manual Trigger',
+            position: { x: 60, y: 140 },
+            params: { ...defaultParamsForType('TRIGGER_MANUAL') },
+          },
+          transferStep,
+          {
+            id: `${idBase}-3`,
+            type: 'LOG',
+            name: 'Log Transfer Result',
+            position: { x: 740, y: 140 },
+            params: {
+              ...defaultParamsForType('LOG'),
+              logMessage: `Processed ${action.remotePath}: {{fileData}}`,
+              logLevel: 'info',
+            },
+          },
+        ],
+        edges: [
+          { id: `${idBase}-e1`, from: `${idBase}-1`, to: `${idBase}-2`, sourceHandle: 'out' },
+          { id: `${idBase}-e2`, from: `${idBase}-2`, to: `${idBase}-3`, sourceHandle: 'out' },
+        ],
+        frames: [],
+      }
+      appendAndSelect([seq])
+      toast.success(`Created workflow "${seq.name}" from Files Tab`)
+    })
+
+    const unsubInsert = crossTabBridge.onAction('insert-automation-workflow', (action) => {
+      appendAndSelect(action.sequences, action.switchToParallel)
+    })
+
+    return () => {
+      unsubDb()
+      unsubFile()
+      unsubInsert()
+    }
+  }, [setSequences])
   const [exprPlaygroundOpen, setExprPlaygroundOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [calendarOpen, setCalendarOpen] = useState(false)
@@ -1247,9 +1255,49 @@ export function AutomationTab({
     const rt = parallelRuntimesRef.current.get(seqId)
     if (!rt) return
     rt.logs = []
+    if (!rt.active && rt.status === 'error') {
+      rt.lastError = undefined
+      rt.status = 'idle'
+    }
     flushParallelSummaries(true)
     flushSelectedParallelSnap(seqId, true)
   }, [flushParallelSummaries, flushSelectedParallelSnap])
+
+  const handleClearParallelErrors = useCallback((seqId: string) => {
+    const rt = parallelRuntimesRef.current.get(seqId)
+    if (!rt) return
+    rt.lastError = undefined
+    if (!rt.active && rt.status === 'error') {
+      rt.status = 'idle'
+    }
+    rt.logs = stripErrorLogLines(rt.logs)
+    rt.telemetry = clearErrorTelemetry(rt.telemetry)
+    rt.nodeIo = clearErrorNodeIo(rt.nodeIo)
+    if (rt.vars) {
+      delete rt.vars.lastError
+      delete rt.vars.lastErrorNode
+    }
+    flushParallelSummaries(true)
+    flushSelectedParallelSnap(seqId, true)
+  }, [flushParallelSummaries, flushSelectedParallelSnap])
+
+  const handleClearAllParallelErrors = useCallback(() => {
+    for (const seqId of parallelRuntimesRef.current.keys()) {
+      const rt = parallelRuntimesRef.current.get(seqId)
+      if (!rt) continue
+      rt.lastError = undefined
+      if (!rt.active && rt.status === 'error') rt.status = 'idle'
+      rt.logs = stripErrorLogLines(rt.logs)
+      rt.telemetry = clearErrorTelemetry(rt.telemetry)
+      rt.nodeIo = clearErrorNodeIo(rt.nodeIo)
+      if (rt.vars) {
+        delete rt.vars.lastError
+        delete rt.vars.lastErrorNode
+      }
+    }
+    flushParallelSummaries(true)
+    if (selectedSequenceId) flushSelectedParallelSnap(selectedSequenceId, true)
+  }, [flushParallelSummaries, flushSelectedParallelSnap, selectedSequenceId])
 
   const handleResetParallelVars = useCallback(
     (seqId: string) => {
@@ -1450,7 +1498,6 @@ export function AutomationTab({
   const [fullActivityLog, setFullActivityLog] = useState(() => getAutomationFullActivityLog())
   const fullActivityLogRef = useRef(fullActivityLog)
   fullActivityLogRef.current = fullActivityLog
-  const logEndRef = useRef<HTMLDivElement>(null)
   const logExpandEndRef = useRef<HTMLDivElement>(null)
   const logQueueRef = useRef<string[]>([])
   const logFlushTimerRef = useRef<ReturnType<typeof setTimeout>>()
@@ -1461,8 +1508,6 @@ export function AutomationTab({
   const runStepCountRef = useRef(0)
 
   const [executions, setExecutions] = useState<ExecutionRecord[]>(() => loadExecutions())
-  const [executionsOpen, setExecutionsOpen] = useState<boolean>(() => localStorage.getItem('automation-executions-open') !== '0')
-  const [activityLogOpen, setActivityLogOpen] = useState<boolean>(() => localStorage.getItem('automation-activity-log-open') !== '0')
   const [viewedExecution, setViewedExecution] = useState<ExecutionRecord | null>(null)
   const [, setHistoryTick] = useState(0)
   useEffect(() => {
@@ -1470,19 +1515,9 @@ export function AutomationTab({
     return () => clearInterval(t)
   }, [])
   useEffect(() => { saveExecutions(executions) }, [executions])
-  useEffect(() => { localStorage.setItem('automation-executions-open', executionsOpen ? '1' : '0') }, [executionsOpen])
-  useEffect(() => { localStorage.setItem('automation-activity-log-open', activityLogOpen ? '1' : '0') }, [activityLogOpen])
-
-  const prevExecutionsOpenRef = useRef(executionsOpen)
-  useEffect(() => {
-    const wasOpen = prevExecutionsOpenRef.current
-    prevExecutionsOpenRef.current = executionsOpen
-    if (executionsOpen && !wasOpen) setActivityLogOpen(false)
-  }, [executionsOpen])
 
   const runVarsRef = useRef<AutomationVars>({})
   const [runVars, setRunVars] = useState<AutomationVars>({})
-  const [inspectorOpen, setInspectorOpen] = useState(true)
   const importInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -1571,21 +1606,72 @@ export function AutomationTab({
   )
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ block: 'nearest' })
     if (logExpandedOpen) {
       logExpandEndRef.current?.scrollIntoView({ block: 'nearest' })
     }
-  }, [log, logExpandedOpen])
+  }, [log, selectedParallelSnap.logs, logExpandedOpen])
 
-  const filteredLog = useMemo(() => {
-    if (logFilter === 'all') return log
-    if (logFilter === 'errors') return log.filter((l) => classifyLogLine(l) === 'error' || classifyLogLine(l) === 'warn')
-    return log.filter((l) => classifyLogLine(l) === 'step' || classifyLogLine(l) === 'success' || classifyLogLine(l) === 'error')
-  }, [log, logFilter])
+  const handleClearSequenceErrors = useCallback(() => {
+    setLog((prev) => stripErrorLogLines(prev))
+    runLogRef.current = stripErrorLogLines(runLogRef.current)
+    logQueueRef.current = stripErrorLogLines(logQueueRef.current)
+    delete runVarsRef.current.lastError
+    delete runVarsRef.current.lastErrorNode
+    publishRunVars(true)
+    nodeTelemetryRef.current = clearErrorTelemetry(nodeTelemetryRef.current)
+    publishNodeTelemetry(true)
+    const cleanedIo = clearErrorNodeIo(Object.fromEntries(nodeIoRef.current))
+    nodeIoRef.current = new Map(Object.entries(cleanedIo))
+    publishInsights(true)
+  }, [publishRunVars, publishNodeTelemetry, publishInsights])
+
+  const handleClearSequenceLogs = useCallback(() => {
+    if (logFlushTimerRef.current) {
+      clearTimeout(logFlushTimerRef.current)
+      logFlushTimerRef.current = undefined
+    }
+    logQueueRef.current = []
+    runLogRef.current = []
+    setLog([])
+    runPathRef.current = []
+    setRunPath([])
+    if (runningSeqId === null) {
+      delete runVarsRef.current.lastError
+      delete runVarsRef.current.lastErrorNode
+      publishRunVars(true)
+      nodeTelemetryRef.current = clearErrorTelemetry(nodeTelemetryRef.current)
+      publishNodeTelemetry(true)
+      const cleanedIo = clearErrorNodeIo(Object.fromEntries(nodeIoRef.current))
+      nodeIoRef.current = new Map(Object.entries(cleanedIo))
+      publishInsights(true)
+    }
+  }, [runningSeqId, publishRunVars, publishNodeTelemetry, publishInsights])
+
+  const handleClearFailedExecutions = useCallback((seqName?: string) => {
+    setExecutions((prev) =>
+      prev.filter((ex) => {
+        if (ex.status !== 'error') return true
+        if (seqName) return !ex.scope.includes(`"${seqName}"`)
+        return false
+      }),
+    )
+  }, [])
+
+  const handleClearExecutions = useCallback((seqName?: string) => {
+    if (!seqName) {
+      setExecutions([])
+      return
+    }
+    setExecutions((prev) => prev.filter((ex) => !ex.scope.includes(`"${seqName}"`)))
+  }, [])
 
   const handleCopyLog = useCallback(async () => {
-    const pending = logQueueRef.current
-    const lines = pending.length > 0 ? log.concat(pending) : log
+    const lines =
+      studioSection === 'parallel'
+        ? selectedParallelSnap.logs
+        : logQueueRef.current.length > 0
+          ? log.concat(logQueueRef.current)
+          : log
     if (lines.length === 0) return
     try {
       await navigator.clipboard.writeText(lines.join('\n'))
@@ -1594,12 +1680,13 @@ export function AutomationTab({
     } catch {
       toast.error('Could not copy log')
     }
-  }, [log])
+  }, [studioSection, selectedParallelSnap.logs, log])
 
   useEffect(() => { if (!logExpandedOpen) setLogCopied(false) }, [logExpandedOpen])
 
   const handleCopyVars = useCallback(async () => {
-    const text = Object.entries(runVars)
+    const activeVarsMap = studioSection === 'parallel' ? selectedParallelSnap.vars : runVars
+    const text = Object.entries(activeVarsMap)
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([k, v]) => `${k}: ${k.startsWith('secret.') ? '***' : v}`)
       .join('\n')
@@ -1611,7 +1698,7 @@ export function AutomationTab({
     } catch {
       toast.error('Could not copy variables')
     }
-  }, [runVars])
+  }, [studioSection, selectedParallelSnap.vars, runVars])
 
   useEffect(() => { if (!varsExpandedOpen) setVarsCopied(false) }, [varsExpandedOpen])
 
@@ -2456,8 +2543,6 @@ export function AutomationTab({
     setSelectedIds(new Set([stepId]))
     setSelectedStepId(stepId)
     setRightPanelOpen(true)
-    setInspectorOpen(true)
-    setInspectorTab('node-data')
     setParallelDrawerTab('node-data')
   }, [])
 
@@ -2470,12 +2555,15 @@ export function AutomationTab({
 
   // --- Execution Engine ---
   const executeStep = async (
-    step: AutomationStep,
+    rawStep: AutomationStep,
     signal: AbortSignal,
     varsOverride?: AutomationVars,
     ctx?: StepExecContext,
   ) => {
     if (signal.aborted) throw new Error('Aborted')
+    const step: AutomationStep = rawStep.params.credentialId
+      ? { ...rawStep, params: resolveCredentialParams(rawStep.type, rawStep.params) }
+      : rawStep
     const activeVars = varsOverride ?? runVarsRef.current
     const logStep = ctx?.logFn ?? addLog
 
@@ -2766,6 +2854,170 @@ export function AutomationTab({
       case 'MQTT': await executeMqtt(step, activeVars, logStep); break
       case 'REDIS': await executeRedis(step, activeVars, logStep); break
       case 'KAFKA': await executeKafka(step, activeVars, logStep); break
+
+      case 'TRIGGER_MANUAL':
+      case 'TRIGGER_CRON':
+      case 'TRIGGER_WEBHOOK':
+      case 'TRIGGER_FILE_WATCH': {
+        const saveAs = (step.params.triggerSaveAs || 'triggerData').trim()
+        const sampleRaw = applyTemplate(step.params.triggerSamplePayload || '', activeVars).trim()
+        const payload =
+          sampleRaw ||
+          JSON.stringify({
+            triggerType: step.type,
+            triggeredAt: new Date().toISOString(),
+            cron: step.params.triggerCronExpr,
+            webhookPath: step.params.triggerWebhookPath,
+            watchPath: step.params.triggerWatchPath,
+          })
+        if (saveAs && !activeVars[saveAs]) activeVars[saveAs] = payload
+        logStep(`⚡ ${step.type} fired → {{${saveAs}}}`)
+        break
+      }
+
+      case 'DATA_SPLIT': {
+        const raw = applyTemplate(step.params.dataInput || '', activeVars)
+        const field = applyTemplate(step.params.dataField || '', activeVars).trim()
+        const res = runDataSplitNode({ input: raw, field, limit: step.params.dataLimit })
+        const saveAs = (step.params.dataSaveAs || 'splitItems').trim()
+        if (saveAs) activeVars[saveAs] = JSON.stringify(res.items)
+        activeVars[`${saveAs}_count`] = String(res.count)
+        logStep(`Split out ${res.count} item(s) → {{${saveAs}}}`)
+        break
+      }
+
+      case 'DATA_FILTER': {
+        const raw = applyTemplate(step.params.dataInput || '', activeVars)
+        const field = applyTemplate(step.params.dataField || '', activeVars).trim()
+        const val = applyTemplate(step.params.dataValue || '', activeVars)
+        const res = runDataFilterNode({
+          input: raw,
+          field,
+          operator: step.params.dataOperator ?? 'eq',
+          value: val,
+        })
+        const saveAs = (step.params.dataSaveAs || 'filteredItems').trim()
+        if (saveAs) activeVars[saveAs] = JSON.stringify(res.items)
+        activeVars[`${saveAs}_count`] = String(res.matched)
+        logStep(`Filtered items: ${res.matched} matched, ${res.removed} removed → {{${saveAs}}}`)
+        break
+      }
+
+      case 'DATA_SORT': {
+        const raw = applyTemplate(step.params.dataInput || '', activeVars)
+        const field = applyTemplate(step.params.dataField || '', activeVars).trim()
+        const res = runDataSortNode({
+          input: raw,
+          field,
+          dir: step.params.dataSortDir ?? 'asc',
+          numeric: Boolean(step.params.dataSortNumeric),
+        })
+        const saveAs = (step.params.dataSaveAs || 'sortedItems').trim()
+        if (saveAs) activeVars[saveAs] = JSON.stringify(res.items)
+        logStep(`Sorted ${res.count} item(s) by ${field || 'value'} (${step.params.dataSortDir ?? 'asc'}) → {{${saveAs}}}`)
+        break
+      }
+
+      case 'DATA_AGGREGATE': {
+        const raw = applyTemplate(step.params.dataInput || '', activeVars)
+        const field = applyTemplate(step.params.dataField || '', activeVars).trim()
+        const groupBy = applyTemplate(step.params.dataGroupBy || '', activeVars).trim()
+        const res = runDataAggregateNode({
+          input: raw,
+          field,
+          op: step.params.dataAggOp ?? 'sum',
+          groupBy,
+          delimiter: step.params.dataJoinDelimiter ?? ', ',
+        })
+        const saveAs = (step.params.dataSaveAs || 'aggResult').trim()
+        if (saveAs) {
+          activeVars[saveAs] =
+            typeof res.result === 'object' ? JSON.stringify(res.result) : String(res.result)
+        }
+        logStep(`Aggregate (${step.params.dataAggOp ?? 'sum'}) → {{${saveAs}}}`)
+        break
+      }
+
+      case 'DATA_DEDUPLICATE': {
+        const raw = applyTemplate(step.params.dataInput || '', activeVars)
+        const field = applyTemplate(step.params.dataField || '', activeVars).trim()
+        const res = runDataDeduplicateNode({ input: raw, field })
+        const saveAs = (step.params.dataSaveAs || 'uniqueItems').trim()
+        if (saveAs) activeVars[saveAs] = JSON.stringify(res.items)
+        logStep(`Deduplicated: ${res.kept} kept, ${res.removed} duplicate(s) removed → {{${saveAs}}}`)
+        break
+      }
+
+      case 'DATA_MERGE': {
+        const rawA = applyTemplate(step.params.dataInput || '', activeVars)
+        const rawB = applyTemplate(step.params.dataInputB || '', activeVars)
+        const res = runDataMergeNode({
+          inputA: rawA,
+          inputB: rawB,
+          mode: step.params.dataMergeMode ?? 'append',
+          joinKey: applyTemplate(step.params.dataMergeKey || 'id', activeVars).trim(),
+        })
+        const saveAs = (step.params.dataSaveAs || 'mergedItems').trim()
+        if (saveAs) activeVars[saveAs] = JSON.stringify(res.result)
+        logStep(`Merged (${step.params.dataMergeMode ?? 'append'}): ${res.count} items → {{${saveAs}}}`)
+        break
+      }
+
+      case 'SFTP_TRANSFER': {
+        if (!window.electronAPI?.automationSftpTransfer) {
+          throw new Error('SFTP Transfer node requires the desktop Electron app')
+        }
+        const sftpOp = step.params.sftpOp ?? 'download'
+        const sftpHost = applyTemplate(step.params.sftpHost || '', activeVars).trim() || host
+        const sftpRemotePath = applyTemplate(step.params.sftpRemotePath || '', activeVars).trim()
+        const sftpLocalPath = applyTemplate(step.params.sftpLocalPath || '', activeVars).trim()
+        logStep(`SFTP ${sftpOp.toUpperCase()} ${sftpHost}:${sftpRemotePath}`)
+        const res = await window.electronAPI.automationSftpTransfer({
+          operation: sftpOp,
+          host: sftpHost,
+          port: step.params.sftpPort ?? 22,
+          username: applyTemplate(step.params.sftpUser || '', activeVars).trim(),
+          password: applyTemplate(step.params.sftpPass || '', activeVars),
+          privateKeyPath: applyTemplate(step.params.sftpPrivateKeyPath || '', activeVars).trim() || undefined,
+          remotePath: sftpRemotePath,
+          localPath: sftpLocalPath || undefined,
+        })
+        if (!res.ok) throw new Error(res.error)
+        const saveAs = (step.params.sftpSaveAs || 'sftpResult').trim()
+        if (saveAs) activeVars[saveAs] = res.entries ? JSON.stringify(res.entries) : res.message
+        logStep(`SFTP ${sftpOp} succeeded → {{${saveAs}}}`)
+        break
+      }
+
+      case 'S3_OBJECT': {
+        if (!window.electronAPI?.automationS3Op) {
+          throw new Error('S3 Object node requires the desktop Electron app')
+        }
+        const s3Op = step.params.s3Op ?? 'get'
+        const bucket = applyTemplate(step.params.s3Bucket || '', activeVars).trim()
+        const key = applyTemplate(step.params.s3Key || '', activeVars).trim()
+        logStep(`S3 ${s3Op.toUpperCase()} s3://${bucket}/${key}`)
+        const res = await window.electronAPI.automationS3Op({
+          operation: s3Op,
+          bucket,
+          region: applyTemplate(step.params.s3Region || 'eu-west-1', activeVars).trim(),
+          accessKeyId: applyTemplate(step.params.s3AccessKeyId || '', activeVars).trim(),
+          secretAccessKey: applyTemplate(step.params.s3SecretAccessKey || '', activeVars).trim(),
+          sessionToken: applyTemplate(step.params.s3SessionToken || '', activeVars).trim() || undefined,
+          endpoint: applyTemplate(step.params.s3Endpoint || '', activeVars).trim() || undefined,
+          key,
+          content: step.params.s3Body !== undefined ? applyTemplate(step.params.s3Body, activeVars) : undefined,
+          expiresInSec: step.params.s3ExpiresSec ?? 3600,
+        })
+        if (!res.ok) throw new Error(res.error)
+        const saveAs = (step.params.s3SaveAs || 's3Result').trim()
+        if (saveAs) {
+          activeVars[saveAs] =
+            res.content ?? res.url ?? (res.keys ? JSON.stringify(res.keys) : res.message)
+        }
+        logStep(`S3 ${s3Op} succeeded → {{${saveAs}}}`)
+        break
+      }
 
       case 'PROMPT_INPUT': {
         const mode = step.params.promptMode ?? 'text'
@@ -4447,7 +4699,10 @@ export function AutomationTab({
   const visibleSequences = useMemo(() => {
     const q = seqSearch.trim().toLowerCase()
     if (!q) return sortedSeqs
-    return sortedSeqs.filter((s) => s.name.toLowerCase().includes(q))
+    return sortedSeqs.filter((s) => {
+      const hay = `${s.name} ${s.folder ?? ''} ${(s.tags ?? []).join(' ')}`.toLowerCase()
+      return hay.includes(q)
+    })
   }, [sortedSeqs, seqSearch])
 
   const useParallelCanvasState =
@@ -4589,15 +4844,89 @@ export function AutomationTab({
           )}
 
           <div className="hidden sm:flex items-center gap-2 min-w-0 pl-0.5">
+            {subWorkflowStack.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 gap-1 px-2 text-[11px] shrink-0"
+                onClick={() => {
+                  const prevId = subWorkflowStack[subWorkflowStack.length - 1]
+                  setSubWorkflowStack((st) => st.slice(0, -1))
+                  if (prevId) setSelectedSequenceId(prevId)
+                }}
+              >
+                <ArrowLeft className="h-3 w-3" />
+                Back
+              </Button>
+            )}
             <span className="truncate text-sm font-semibold text-foreground">
               {studioSection === 'parallel' && parallelViewMode === 'overview'
                 ? `All Workflows (${sortedSeqs.length})`
                 : (selectedSequence?.name ?? 'Workflow Studio')}
             </span>
             {selectedSequence && !(studioSection === 'parallel' && parallelViewMode === 'overview') && (
-              <span className="shrink-0 rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                {steps.length} nodes · {edges.length} links
-              </span>
+              <>
+                <span className="shrink-0 rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {steps.length} nodes · {edges.length} links
+                </span>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="hidden lg:inline-flex items-center gap-1 rounded-md border border-border/50 bg-background/70 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground hover:border-primary/40"
+                      title="Organize workflow folder & tags"
+                    >
+                      <Folder className="h-2.5 w-2.5" />
+                      <span>{selectedSequence.folder || 'Folder'}</span>
+                      {(selectedSequence.tags?.length ?? 0) > 0 && (
+                        <span className="font-mono text-primary">
+                          +{selectedSequence.tags!.length}
+                        </span>
+                      )}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-64 p-3 space-y-2.5 text-xs">
+                    <div className="font-semibold text-foreground flex items-center gap-1.5">
+                      <Tag className="h-3.5 w-3.5 text-primary" />
+                      Folder &amp; Tags
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Folder</Label>
+                      <Input
+                        value={selectedSequence.folder ?? ''}
+                        onChange={(e) => {
+                          const folder = e.target.value
+                          setSequences((prev) =>
+                            prev.map((s) => (s.id === selectedSequence.id ? { ...s, folder: folder || undefined } : s)),
+                          )
+                        }}
+                        placeholder="e.g. Ops, Nightly, Reports"
+                        className="h-7 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Tags (comma-separated)</Label>
+                      <Input
+                        value={(selectedSequence.tags ?? []).join(', ')}
+                        onChange={(e) => {
+                          const tags = e.target.value
+                            .split(',')
+                            .map((t) => t.trim())
+                            .filter(Boolean)
+                          setSequences((prev) =>
+                            prev.map((s) =>
+                              s.id === selectedSequence.id ? { ...s, tags: tags.length ? tags : undefined } : s,
+                            ),
+                          )
+                        }}
+                        placeholder="prod, sql, alerts"
+                        className="h-7 font-mono text-xs"
+                      />
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </>
             )}
           </div>
 
@@ -4634,6 +4963,36 @@ export function AutomationTab({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1.5 px-2.5 text-xs text-primary hover:bg-primary/10"
+                onClick={() => setAiBuilderDialogOpen(true)}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">AI Build</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">AI Workflow Generator (Text → Graph)</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1.5 px-2.5 text-xs"
+                onClick={() => setCredentialsDialogOpen(true)}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">Credentials</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Central Credentials Store (synced with DB &amp; Files tabs)</TooltipContent>
+          </Tooltip>
+
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -4707,6 +5066,14 @@ export function AutomationTab({
               >
                 <Braces className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <span className="flex-1">Expression Playground</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRunDiffDialogOpen(true)}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-accent"
+              >
+                <GitCompare className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="flex-1">Run-to-Run Diff Inspector</span>
               </button>
               <button
                 type="button"
@@ -5416,6 +5783,8 @@ export function AutomationTab({
             onAddSequence={handleAddSequence}
             onCloneSequence={handleCloneSequence}
             onDeleteSequence={handleDeleteSequenceClick}
+            onClearErrors={handleClearParallelErrors}
+            onClearAllErrors={handleClearAllParallelErrors}
           />
         ) : (
           <AutomationCanvas
@@ -5526,6 +5895,13 @@ export function AutomationTab({
             onStopSelected={() =>
               selectedSequence && handleStopSequence(selectedSequence.id)
             }
+            onOpenSubWorkflow={(targetSeqId) => {
+              if (selectedSequenceId && selectedSequenceId !== targetSeqId) {
+                setSubWorkflowStack((prev) => [...prev, selectedSequenceId])
+              }
+              setSelectedSequenceId(targetSeqId)
+              if (studioSection === 'parallel') setParallelViewMode('canvas')
+            }}
           />
         )}
 
@@ -5568,481 +5944,298 @@ export function AutomationTab({
                     summary={selectedParallelSummary}
                     vars={selectedParallelSnap.vars}
                     logs={selectedParallelSnap.logs}
+                    failedNodeCount={countFailedNodes(selectedParallelSnap.telemetry)}
                     inspectedStep={inspectedStep}
                     inspectedIo={inspectedStep ? selectedParallelSnap.nodeIo[inspectedStep.id] : undefined}
                     executions={executions}
                     onUpdateConfig={(patch) => selectedSequence && handleUpdateParallelConfig(selectedSequence.id, patch)}
                     onToggleActive={(nextActive) => selectedSequence && handleToggleParallelActive(selectedSequence.id, nextActive)}
                     onRunOnce={() => selectedSequence && confirmManualRun(() => void handleRunParallel(selectedSequence.id, { forceOnce: true }))}
+                    onClearErrors={() => selectedSequence && handleClearParallelErrors(selectedSequence.id)}
                     onClearLogs={() => selectedSequence && handleClearParallelLogs(selectedSequence.id)}
                     onResetVars={() => selectedSequence && handleResetParallelVars(selectedSequence.id)}
                     onPinOutput={handlePinOutput}
                     onUnpinOutput={handleUnpinOutput}
+                    onExpandLogs={() => setLogExpandedOpen(true)}
+                    onExpandVars={() => setVarsExpandedOpen(true)}
+                    onViewExecution={setViewedExecution}
+                    onReplayExecution={startReplay}
+                    onClearFailedExecutions={() => selectedSequence && handleClearFailedExecutions(selectedSequence.name)}
+                    onClearExecutions={() => selectedSequence && handleClearExecutions(selectedSequence.name)}
                     activeTab={parallelDrawerTab}
                     onTabChange={setParallelDrawerTab}
                   />
                 )
               })()
             ) : (
-            <Card className="flex flex-col flex-1 min-h-0 border-0 rounded-none overflow-hidden" data-tour="tour-automation-execution">
-              <CardHeader className="pb-2.5 pt-3.5 px-4 shrink-0 border-b border-border/40">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                      <Activity className="h-4 w-4 text-primary" />
-                      Execution
-                    </CardTitle>
-                    <CardDescription className="text-[11px]">Run controls &amp; live telemetry</CardDescription>
+            <div className="flex flex-col flex-1 min-h-0 bg-card overflow-hidden" data-tour="tour-automation-execution">
+              {/* Unified Sequence Header (matches Parallel drawer) */}
+              <div className="flex items-center justify-between gap-2 border-b border-border/50 px-3.5 py-3 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Activity className="h-3.5 w-3.5 shrink-0 text-primary" />
+                    <h3 className="truncate text-xs font-semibold text-foreground">
+                      {selectedSequence?.name || 'Execution'}
+                    </h3>
                   </div>
-                  {(isRunning || liveStepsRun > 0 || queuedCount > 0) && (
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
-                      {queuedCount > 0 && (
-                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
-                          Queued: {queuedCount}
-                        </span>
-                      )}
-                      {(isRunning || liveStepsRun > 0) && (
-                        <span className="rounded bg-muted/70 px-1.5 py-0.5 tabular-nums">{liveStepsRun} steps</span>
-                      )}
-                      {runElapsedMs > 0 && (
-                        <span className="rounded bg-muted/70 px-1.5 py-0.5 tabular-nums">{formatDuration(runElapsedMs)}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </CardHeader>
-
-              <CardContent className="flex flex-col gap-3 px-4 py-3.5 flex-1 min-h-0 overflow-hidden">
-                {/* Playback Controls */}
-                <div className="flex flex-col gap-3 p-3 rounded-xl border border-border/50 bg-muted/10 shrink-0">
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <Label className="w-20 shrink-0 text-xs">Scope:</Label>
-                      <Select
-                        value={sequenceRunScope}
-                        onValueChange={(v) => setSequenceRunScope(v as 'all' | 'current' | 'selected')}
-                        disabled={runMode !== 'parallel' && isRunning}
-                      >
-                        <SelectTrigger className="h-8 flex-1 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">All (top-level)</SelectItem>
-                          <SelectItem value="current">Current only</SelectItem>
-                          <SelectItem value="selected">
-                            Selected{checkedSequenceIds.size > 0 ? ` (${checkedSequenceIds.size})` : ''}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <Label className="w-20 shrink-0 text-xs">Mode:</Label>
-                      <Select
-                        value={runMode === 'parallel' ? 'loops' : runMode}
-                        onValueChange={(v) => setRunMode(v as 'loops' | 'duration')}
-                      >
-                        <SelectTrigger className="h-8 flex-1 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="loops">By loop count</SelectItem>
-                          <SelectItem value="duration">For duration</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    {runMode === 'loops' ? (
-                      <>
-                        <div className="flex items-center gap-2">
-                          <Label className="w-20 shrink-0 text-xs">Loops:</Label>
-                          <Select value={loopCount} onValueChange={setLoopCount}>
-                            <SelectTrigger className="h-8 flex-1 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="1">Run Once</SelectItem>
-                              <SelectItem value="5">Loop 5 times</SelectItem>
-                              <SelectItem value="10">Loop 10 times</SelectItem>
-                              <SelectItem value="custom">Custom count…</SelectItem>
-                              <SelectItem value="Inf">Loop Indefinitely</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        {loopCount === 'custom' && (
-                          <div className="flex items-center gap-2">
-                            <Label className="w-20 shrink-0 text-xs">Times:</Label>
-                            <Input
-                              type="number"
-                              min={1}
-                              max={999999}
-                              value={customLoopCount}
-                              onChange={(e) => setCustomLoopCount(e.target.value)}
-                              className="h-8 font-mono text-xs flex-1"
-                            />
-                          </div>
-                        )}
-                      </>
-                    ) : runMode === 'parallel' ? (
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] text-muted-foreground leading-snug">
-                          Each sequence loops independently. Use ▶ per sequence or Start All below.
-                        </p>
-                      </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                    {isRunning ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Running
+                      </span>
+                    ) : runVars.lastError || countFailedNodes(nodeTelemetry) > 0 ? (
+                      <span className="font-medium text-destructive">Failed</span>
+                    ) : liveStepsRun > 0 ? (
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400">Succeeded</span>
                     ) : (
+                      <span>Idle</span>
+                    )}
+                    {(isRunning || liveStepsRun > 0) && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">{liveStepsRun} steps</span>
+                      </>
+                    )}
+                    {runElapsedMs > 0 && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">{formatDuration(runElapsedMs)}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {queuedCount > 0 && (
+                  <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                    Queued: {queuedCount}
+                  </span>
+                )}
+              </div>
+
+              {/* Sequence Playback Controls (matches Parallel runner settings style) */}
+              <div className="shrink-0 space-y-2.5 border-b border-border/50 bg-muted/15 p-3">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <Label className="w-16 shrink-0 text-[11px] text-muted-foreground">Scope</Label>
+                    <Select
+                      value={sequenceRunScope}
+                      onValueChange={(v) => setSequenceRunScope(v as 'all' | 'current' | 'selected')}
+                      disabled={runMode !== 'parallel' && isRunning}
+                    >
+                      <SelectTrigger className="h-7 flex-1 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All (top-level)</SelectItem>
+                        <SelectItem value="current">Current only</SelectItem>
+                        <SelectItem value="selected">
+                          Selected{checkedSequenceIds.size > 0 ? ` (${checkedSequenceIds.size})` : ''}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Label className="w-16 shrink-0 text-[11px] text-muted-foreground">Mode</Label>
+                    <Select
+                      value={runMode === 'parallel' ? 'loops' : runMode}
+                      onValueChange={(v) => setRunMode(v as 'loops' | 'duration')}
+                    >
+                      <SelectTrigger className="h-7 flex-1 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="loops">By loop count</SelectItem>
+                        <SelectItem value="duration">For duration</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {runMode === 'loops' ? (
+                    <>
                       <div className="flex items-center gap-2">
-                        <Label className="w-20 shrink-0 text-xs">Duration:</Label>
-                        <div className="flex items-center gap-1.5 flex-1">
+                        <Label className="w-16 shrink-0 text-[11px] text-muted-foreground">Loops</Label>
+                        <Select value={loopCount} onValueChange={setLoopCount}>
+                          <SelectTrigger className="h-7 flex-1 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="1">Run Once</SelectItem>
+                            <SelectItem value="5">Loop 5 times</SelectItem>
+                            <SelectItem value="10">Loop 10 times</SelectItem>
+                            <SelectItem value="custom">Custom count…</SelectItem>
+                            <SelectItem value="Inf">Loop Indefinitely</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {loopCount === 'custom' && (
+                        <div className="flex items-center gap-2">
+                          <Label className="w-16 shrink-0 text-[11px] text-muted-foreground">Times</Label>
                           <Input
                             type="number"
                             min={1}
-                            max={86400}
-                            value={runDurationSeconds}
-                            onChange={(e) => setRunDurationSeconds(e.target.value)}
-                            className="h-8 font-mono text-xs"
+                            max={999999}
+                            value={customLoopCount}
+                            onChange={(e) => setCustomLoopCount(e.target.value)}
+                            className="h-7 font-mono text-xs flex-1"
                           />
-                          <span className="text-xs text-muted-foreground shrink-0">sec</span>
                         </div>
-                      </div>
-                    )}
-                    {runningSeqIds.size > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {[...runningSeqIds].map((id) => {
-                          const s = sortedSeqs.find((sq) => sq.id === id)
-                          if (!s) return null
-                          return (
-                            <span key={id} className="flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse-slow" />
-                              {s.name}
-                              <button
-                                type="button"
-                                className="ml-0.5 hover:text-destructive"
-                                title={`Stop "${s.name}"`}
-                                onClick={() => handleStopSequence(id)}
-                              >
-                                ✕
-                              </button>
-                            </span>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2">
-                    {runMode === 'parallel' ? (
-                      <>
-                        <Button
-                          size="sm"
-                          onClick={() => confirmManualRun(() => void handleRun())}
-                          className="flex-1 h-9"
-                          disabled={sequenceRunScope === 'selected' && checkedSequenceIds.size === 0}
-                        >
-                          <Play className="w-3.5 h-3.5 mr-1.5 fill-current" />
-                          {sequenceRunScope === 'current'
-                            ? 'Start'
-                            : sequenceRunScope === 'selected'
-                              ? `Start (${checkedSequenceIds.size})`
-                              : 'Start All'}
-                        </Button>
-                        {runningSeqIds.size > 0 && (
-                          <Button size="sm" onClick={handleStop} variant="destructive" className="h-9">
-                            <Square className="w-3.5 h-3.5 mr-1.5 fill-current" /> Stop All
-                          </Button>
-                        )}
-                      </>
-                    ) : !sequentialRunning ? (
-                      <>
-                        <Button
-                          size="sm"
-                          onClick={() => confirmManualRun(() => void handleRun())}
-                          className="flex-1 h-9"
-                          disabled={Boolean(replayingRun) || (sequenceRunScope === 'selected' && checkedSequenceIds.size === 0)}
-                        >
-                          <Play className="w-3.5 h-3.5 mr-1.5 fill-current" />
-                          {sequenceRunScope === 'current'
-                            ? 'Start current'
-                            : sequenceRunScope === 'selected'
-                              ? `Start selected${checkedSequenceIds.size > 0 ? ` (${checkedSequenceIds.size})` : ''}`
-                              : 'Start all'}
-                        </Button>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon"
-                              variant="outline"
-                              onClick={() => confirmManualRun(() => void handleRun(undefined, { debugMode: 'step' }))}
-                              className="h-9 w-9 shrink-0"
-                              disabled={Boolean(replayingRun) || runningSeqIds.size > 0 || (sequenceRunScope === 'selected' && checkedSequenceIds.size === 0)}
-                              aria-label="Debug run (step-by-step)"
-                            >
-                              <Bug className="w-3.5 h-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top">Debug run (step-by-step)</TooltipContent>
-                        </Tooltip>
-                        {runningSeqIds.size > 0 && (
-                          <Button size="sm" onClick={handleStop} variant="destructive" className="h-9">
-                            <Square className="w-3.5 h-3.5 mr-1.5 fill-current" /> Stop All
-                          </Button>
-                        )}
-                      </>
-                    ) : (
-                      <Button size="sm" onClick={handleStop} variant="destructive" className="flex-1 h-9">
-                        <Square className="w-3.5 h-3.5 mr-1.5 fill-current" /> Stop
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Live Variables & Node Data */}
-                {(() => {
-                  const inspectedStepId = selectedIds.size === 1 ? [...selectedIds][0]! : selectedStepId
-                  const inspectedStep = inspectedStepId ? steps.find((s) => s.id === inspectedStepId) ?? null : null
-                  return (
-                    <VariableInspector
-                      vars={runVars}
-                      open={inspectorOpen}
-                      onToggle={() => setInspectorOpen((o) => !o)}
-                      onReset={handleResetVars}
-                      onExpand={() => setVarsExpandedOpen(true)}
-                      isRunning={isRunning}
-                      activeTab={inspectorTab}
-                      onTabChange={setInspectorTab}
-                      inspectedStep={inspectedStep}
-                      inspectedIo={inspectedStep ? nodeIo[inspectedStep.id] : undefined}
-                      onPinOutput={handlePinOutput}
-                      onUnpinOutput={handleUnpinOutput}
-                    />
-                  )
-                })()}
-
-                {/* Execution History */}
-                <div className="shrink-0 rounded-xl border border-border/50 bg-muted/10 overflow-hidden">
-                  <div className="flex w-full items-center gap-1 px-3 py-2">
-                    <button
-                      type="button"
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left hover:bg-muted/30 rounded -mx-1 px-1 py-0.5 transition-colors"
-                      onClick={() => setExecutionsOpen((o) => !o)}
-                      aria-expanded={executionsOpen}
-                    >
-                      <History className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Executions</span>
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
-                        {executions.length}
-                      </span>
-                      {executions[0] && executions[0].status !== 'running' && (
-                        <ExecutionStatusIcon status={executions[0].status} className="ml-1 h-3 w-3" />
-                      )}
-                      <ChevronDown className={cn('ml-auto h-3.5 w-3.5 text-muted-foreground transition-transform', executionsOpen && 'rotate-180')} />
-                    </button>
-                    {executions.length > 0 && (
-                      <button
-                        type="button"
-                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-                        disabled={isRunning}
-                        title="Clear all executions"
-                        onClick={(e) => { e.stopPropagation(); setExecutions([]) }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  {executionsOpen && (
-                    <div className="border-t border-border/50">
-                      {executions.length === 0 ? (
-                        <div className="px-3 py-3 text-center text-[11px] text-muted-foreground">No runs yet</div>
-                      ) : (
-                        <div className="max-h-32 overflow-y-auto overscroll-contain">
-                          <ul className="divide-y divide-border/40">
-                            {executions.slice(0, 8).map((ex) => {
-                              const duration = ex.finishedAt ? ex.finishedAt - ex.startedAt : Date.now() - ex.startedAt
-                              const canReplay = Boolean(ex.path && ex.path.length > 0 && !isRunning)
-                              return (
-                                <li key={ex.id} className="flex items-center">
-                                  <button
-                                    type="button"
-                                    className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left hover:bg-accent/40 transition-colors"
-                                    onClick={() => setViewedExecution(ex)}
-                                    title={ex.error ? ex.error : ex.scope}
-                                  >
-                                    <ExecutionStatusIcon status={ex.status} className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="min-w-0 flex-1 truncate text-[11px]">{ex.scope}</span>
-                                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
-                                    <span className="shrink-0 text-[10px] text-muted-foreground">{formatRelativeTime(ex.startedAt)}</span>
-                                  </button>
-                                  {ex.path && ex.path.length > 0 && (
-                                    <button
-                                      type="button"
-                                      disabled={!canReplay}
-                                      onClick={() => startReplay(ex)}
-                                      title="Replay this run on the canvas"
-                                      className="mr-1.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-primary/15 hover:text-primary disabled:opacity-40"
-                                    >
-                                      <Play className="h-3 w-3" />
-                                    </button>
-                                  )}
-                                </li>
-                              )
-                            })}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Color-Coded Filterable Activity Log */}
-                <div
-                  className={cn(
-                    'flex min-h-10 flex-col overflow-hidden rounded-xl border border-border/50 bg-muted/10',
-                    activityLogOpen ? 'flex-1 min-h-10' : 'shrink-0',
-                    !fullActivityLog && 'opacity-90',
-                  )}
-                >
-                  <div className="flex shrink-0 items-center gap-1 border-b border-border/50 bg-muted/20 px-3 py-2">
-                    <button
-                      type="button"
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left rounded -mx-1 px-1 py-0.5 hover:bg-muted/30 transition-colors"
-                      onClick={() => setActivityLogOpen((o) => !o)}
-                      aria-expanded={activityLogOpen}
-                    >
-                      <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Log</span>
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
-                        {log.length}
-                      </span>
-                      {isRunning && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse-slow" />}
-                      <ChevronDown className={cn('ml-auto h-3.5 w-3.5 text-muted-foreground transition-transform', activityLogOpen && 'rotate-180')} />
-                    </button>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <label
-                        htmlFor="automation-detail-logs"
-                        className="flex cursor-pointer items-center gap-1 rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5"
-                        onClick={(e) => e.stopPropagation()}
-                        title="Record detailed step logs"
-                      >
-                        <Switch
-                          id="automation-detail-logs"
-                          checked={fullActivityLog}
-                          onCheckedChange={(v) => {
-                            setFullActivityLog(v)
-                            setAutomationFullActivityLog(v)
-                          }}
-                        />
-                        <span className="text-[10px] font-medium text-muted-foreground">Detail</span>
-                      </label>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={handleCopyLog} disabled={log.length === 0} title="Copy log">
-                        {logCopied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setLog([])} disabled={log.length === 0} title="Clear log">
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setLogExpandedOpen(true)} title="Expand log">
-                        <Maximize2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {activityLogOpen && (
-                    <>
-                      <div className="flex items-center justify-between gap-1 border-b border-border/40 bg-background/30 px-2.5 py-1">
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setRightLogTab('log')}
-                            className={cn(
-                              'rounded px-2 py-0.5 text-[10px] font-medium transition-colors',
-                              rightLogTab === 'log'
-                                ? 'bg-primary/15 text-primary'
-                                : 'text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            Log
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRightLogTab('timeline')}
-                            className={cn(
-                              'rounded px-2 py-0.5 text-[10px] font-medium transition-colors',
-                              rightLogTab === 'timeline'
-                                ? 'bg-primary/15 text-primary'
-                                : 'text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            Timeline{runPath.length > 0 ? ` (${runPath.length})` : ''}
-                          </button>
-                        </div>
-                        {rightLogTab === 'log' && log.length > 0 && (
-                          <div className="flex items-center gap-0.5">
-                            {(['all', 'steps', 'errors'] as LogFilter[]).map((f) => (
-                              <button
-                                key={f}
-                                type="button"
-                                onClick={() => setLogFilter(f)}
-                                className={cn(
-                                  'rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors',
-                                  logFilter === f
-                                    ? 'bg-primary/15 text-primary'
-                                    : 'text-muted-foreground hover:text-foreground',
-                                )}
-                              >
-                                {f}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      {rightLogTab === 'timeline' ? (
-                        <ScrollArea className="min-h-0 flex-1">
-                          <RunTimelinePanel
-                            path={runPath}
-                            onSelectStep={(stepId) => {
-                              setSelectedIds(new Set([stepId]))
-                              setSelectedStepId(stepId)
-                            }}
-                          />
-                        </ScrollArea>
-                      ) : (
-                        <ScrollArea className="min-h-0 flex-1">
-                          <div className="space-y-0.5 p-2.5 font-mono text-[11px]">
-                            {filteredLog.length === 0 && (
-                              <div className="py-6 text-center text-muted-foreground">
-                                {log.length === 0
-                                  ? fullActivityLog
-                                    ? 'Ready to run…'
-                                    : 'Detail logging off — enable it to record runs'
-                                  : `No ${logFilter} lines in this run`}
-                              </div>
-                            )}
-                            {filteredLog.map((l, i) => {
-                              const kind = classifyLogLine(l)
-                              return (
-                                <div
-                                  key={i}
-                                  className={cn(
-                                    'rounded px-2 py-0.5 transition-colors hover:bg-accent/30',
-                                    kind === 'error' && 'bg-destructive/10 text-destructive',
-                                    kind === 'warn' && 'text-amber-600 dark:text-amber-400',
-                                    kind === 'success' && 'text-emerald-600 dark:text-emerald-400',
-                                    kind === 'step' && 'text-foreground font-medium',
-                                    kind === 'normal' && 'text-muted-foreground',
-                                    i === filteredLog.length - 1 && 'animate-log-new',
-                                  )}
-                                >
-                                  {l}
-                                </div>
-                              )
-                            })}
-                            <div ref={logEndRef} />
-                          </div>
-                        </ScrollArea>
                       )}
                     </>
+                  ) : runMode === 'parallel' ? (
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      Each sequence loops independently. Use ▶ per sequence or Start All below.
+                    </p>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Label className="w-16 shrink-0 text-[11px] text-muted-foreground">Duration</Label>
+                      <div className="flex items-center gap-1.5 flex-1">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={86400}
+                          value={runDurationSeconds}
+                          onChange={(e) => setRunDurationSeconds(e.target.value)}
+                          className="h-7 font-mono text-xs"
+                        />
+                        <span className="text-[11px] text-muted-foreground shrink-0">sec</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {runningSeqIds.size > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {[...runningSeqIds].map((id) => {
+                        const s = sortedSeqs.find((sq) => sq.id === id)
+                        if (!s) return null
+                        return (
+                          <span key={id} className="flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse-slow" />
+                            {s.name}
+                            <button
+                              type="button"
+                              className="ml-0.5 hover:text-destructive"
+                              title={`Stop "${s.name}"`}
+                              onClick={() => handleStopSequence(id)}
+                            >
+                              ✕
+                            </button>
+                          </span>
+                        )
+                      })}
+                    </div>
                   )}
                 </div>
-              </CardContent>
-            </Card>
+
+                <div className="flex gap-1.5">
+                  {runMode === 'parallel' ? (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => confirmManualRun(() => void handleRun())}
+                        className="flex-1 h-7 text-xs"
+                        disabled={sequenceRunScope === 'selected' && checkedSequenceIds.size === 0}
+                      >
+                        <Play className="w-3 h-3 mr-1.5 fill-current" />
+                        {sequenceRunScope === 'current'
+                          ? 'Start'
+                          : sequenceRunScope === 'selected'
+                            ? `Start (${checkedSequenceIds.size})`
+                            : 'Start All'}
+                      </Button>
+                      {runningSeqIds.size > 0 && (
+                        <Button size="sm" onClick={handleStop} variant="destructive" className="h-7 text-xs">
+                          <Square className="w-3 h-3 mr-1.5 fill-current" /> Stop All
+                        </Button>
+                      )}
+                    </>
+                  ) : !sequentialRunning ? (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => confirmManualRun(() => void handleRun())}
+                        className="flex-1 h-7 text-xs"
+                        disabled={Boolean(replayingRun) || (sequenceRunScope === 'selected' && checkedSequenceIds.size === 0)}
+                      >
+                        <Play className="w-3 h-3 mr-1.5 fill-current" />
+                        {sequenceRunScope === 'current'
+                          ? 'Start current'
+                          : sequenceRunScope === 'selected'
+                            ? `Start selected${checkedSequenceIds.size > 0 ? ` (${checkedSequenceIds.size})` : ''}`
+                            : 'Start all'}
+                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            onClick={() => confirmManualRun(() => void handleRun(undefined, { debugMode: 'step' }))}
+                            className="h-7 w-7 shrink-0"
+                            disabled={Boolean(replayingRun) || runningSeqIds.size > 0 || (sequenceRunScope === 'selected' && checkedSequenceIds.size === 0)}
+                            aria-label="Debug run (step-by-step)"
+                          >
+                            <Bug className="w-3.5 h-3.5" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">Debug run (step-by-step)</TooltipContent>
+                      </Tooltip>
+                      {runningSeqIds.size > 0 && (
+                        <Button size="sm" onClick={handleStop} variant="destructive" className="h-7 text-xs">
+                          <Square className="w-3 h-3 mr-1.5 fill-current" /> Stop All
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button size="sm" onClick={handleStop} variant="destructive" className="flex-1 h-7 text-xs">
+                      <Square className="w-3 h-3 mr-1.5 fill-current" /> Stop
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Unified Inspector Tabs (Identical to Parallel: Logs | Vars | Node | Runs) */}
+              {(() => {
+                const inspectedStepId = selectedIds.size === 1 ? [...selectedIds][0]! : selectedStepId
+                const inspectedStep = inspectedStepId ? steps.find((s) => s.id === inspectedStepId) ?? null : null
+                return (
+                  <ExecutionInspectorTabs
+                    scopeLabel={selectedSequence?.name || 'Sequence Studio'}
+                    varsSubtitle="Shared sequence runtime"
+                    isRunning={isRunning}
+                    logs={log}
+                    vars={runVars}
+                    inspectedStep={inspectedStep}
+                    inspectedIo={inspectedStep ? nodeIo[inspectedStep.id] : undefined}
+                    executions={executions}
+                    lastError={runVars.lastError || undefined}
+                    failedNodeCount={countFailedNodes(nodeTelemetry)}
+                    runPath={runPath}
+                    onSelectTimelineStep={(stepId) => {
+                      setSelectedIds(new Set([stepId]))
+                      setSelectedStepId(stepId)
+                    }}
+                    fullActivityLog={fullActivityLog}
+                    onToggleFullActivityLog={(v) => {
+                      setFullActivityLog(v)
+                      setAutomationFullActivityLog(v)
+                    }}
+                    onClearErrors={handleClearSequenceErrors}
+                    onClearLogs={handleClearSequenceLogs}
+                    onResetVars={handleResetVars}
+                    onPinOutput={handlePinOutput}
+                    onUnpinOutput={handleUnpinOutput}
+                    onExpandLogs={() => setLogExpandedOpen(true)}
+                    onExpandVars={() => setVarsExpandedOpen(true)}
+                    onViewExecution={setViewedExecution}
+                    onReplayExecution={startReplay}
+                    onClearFailedExecutions={() => handleClearFailedExecutions()}
+                    onClearExecutions={() => handleClearExecutions()}
+                    activeTab={parallelDrawerTab}
+                    onTabChange={setParallelDrawerTab}
+                  />
+                )
+              })()}
+            </div>
             )}
           </div>
         </motion.div>
@@ -6076,11 +6269,16 @@ export function AutomationTab({
           </DialogHeader>
           <div className="flex-1 min-h-0 mx-6 mb-4 border border-border/50 rounded-xl bg-muted/10 overflow-y-auto overscroll-contain">
             <div className="space-y-0.5 p-4">
-              <VariableListBody vars={runVars} size="md" />
+              <VariableListBody vars={studioSection === 'parallel' ? selectedParallelSnap.vars : runVars} size="md" />
             </div>
           </div>
           <DialogFooter className="px-6 pb-6 pt-0 shrink-0">
-            <Button variant="outline" onClick={handleCopyVars} disabled={Object.keys(runVars).length === 0} className="gap-1.5">
+            <Button
+              variant="outline"
+              onClick={handleCopyVars}
+              disabled={Object.keys(studioSection === 'parallel' ? selectedParallelSnap.vars : runVars).length === 0}
+              className="gap-1.5"
+            >
               {varsCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
               {varsCopied ? 'Copied' : 'Copy'}
             </Button>
@@ -6089,51 +6287,97 @@ export function AutomationTab({
         </DialogContent>
       </Dialog>
 
-      {/* Expanded Activity Log Dialog */}
+      {/* Expanded Activity Log Dialog (Unified for Sequence & Parallel) */}
       <Dialog open={logExpandedOpen} onOpenChange={setLogExpandedOpen}>
         <DialogContent className="sm:max-w-4xl h-[90vh] max-h-[90vh] overflow-hidden flex flex-col gap-0 p-0">
-          <DialogHeader className="px-6 pt-6 pb-3 pr-14 shrink-0">
-            <DialogTitle className="flex items-center gap-2">
-              <Terminal className="w-5 h-5" /> Activity log
-            </DialogTitle>
-            <DialogDescription>
-              {log.length} line{log.length !== 1 ? 's' : ''}
-              {!fullActivityLog && ' — detail logging is off'}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex-1 min-h-0 mx-6 mb-4 border border-border/50 rounded-xl bg-muted/10 overflow-y-auto overscroll-contain">
-            <div className="p-4 font-mono text-sm space-y-0.5">
-              {log.length === 0 && (
-                <div className="text-muted-foreground text-center py-8">Ready to run…</div>
-              )}
-              {log.map((l, i) => {
-                const kind = classifyLogLine(l)
-                return (
-                  <div
-                    key={i}
-                    className={cn(
-                      'py-0.5 px-2 rounded hover:bg-accent/30',
-                      kind === 'error' && 'bg-destructive/10 text-destructive',
-                      kind === 'warn' && 'text-amber-600 dark:text-amber-400',
-                      kind === 'success' && 'text-emerald-600 dark:text-emerald-400',
-                      kind === 'normal' && 'text-muted-foreground',
+          {(() => {
+            const expandedLogs = studioSection === 'parallel' ? selectedParallelSnap.logs : log
+            const expandedErrCount = countErrorLogLines(expandedLogs)
+            const expandedHasErrors =
+              expandedErrCount > 0 ||
+              (studioSection === 'parallel'
+                ? Boolean(selectedParallelSummary?.lastError || countFailedNodes(selectedParallelSnap.telemetry) > 0)
+                : Boolean(runVars.lastError || countFailedNodes(nodeTelemetry) > 0))
+            return (
+              <>
+                <DialogHeader className="px-6 pt-6 pb-3 pr-14 shrink-0">
+                  <DialogTitle className="flex items-center gap-2">
+                    <Terminal className="w-5 h-5" /> Activity log
+                    {studioSection === 'parallel' && selectedSequence && (
+                      <span className="text-xs font-normal text-muted-foreground">· {selectedSequence.name}</span>
                     )}
-                  >
-                    {l}
+                  </DialogTitle>
+                  <DialogDescription>
+                    {expandedLogs.length} line{expandedLogs.length !== 1 ? 's' : ''}
+                    {expandedErrCount > 0 && ` · ${expandedErrCount} error${expandedErrCount !== 1 ? 's' : ''}`}
+                    {studioSection !== 'parallel' && !fullActivityLog && ' — detail logging is off'}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex-1 min-h-0 mx-6 mb-4 border border-border/50 rounded-xl bg-muted/10 overflow-y-auto overscroll-contain">
+                  <div className="p-4 font-mono text-sm space-y-0.5">
+                    {expandedLogs.length === 0 && (
+                      <div className="text-muted-foreground text-center py-8">Ready to run…</div>
+                    )}
+                    {expandedLogs.map((l, i) => {
+                      const kind = classifyLogLine(l)
+                      return (
+                        <div
+                          key={i}
+                          className={cn(
+                            'py-0.5 px-2 rounded hover:bg-accent/30',
+                            kind === 'error' && 'bg-destructive/10 text-destructive',
+                            kind === 'warn' && 'text-amber-600 dark:text-amber-400',
+                            kind === 'success' && 'text-emerald-600 dark:text-emerald-400',
+                            kind === 'normal' && 'text-muted-foreground',
+                          )}
+                        >
+                          {l}
+                        </div>
+                      )
+                    })}
+                    <div ref={logExpandEndRef} />
                   </div>
-                )
-              })}
-              <div ref={logExpandEndRef} />
-            </div>
-          </div>
-          <DialogFooter className="px-6 pb-6 pt-0 shrink-0">
-            <Button variant="outline" onClick={handleCopyLog} disabled={log.length === 0} className="gap-1.5">
-              {logCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              {logCopied ? 'Copied' : 'Copy'}
-            </Button>
-            <Button variant="outline" onClick={() => setLog([])} disabled={log.length === 0}>Clear</Button>
-            <Button onClick={() => setLogExpandedOpen(false)}>Close</Button>
-          </DialogFooter>
+                </div>
+                <DialogFooter className="px-6 pb-6 pt-0 shrink-0 gap-2">
+                  <Button variant="outline" onClick={handleCopyLog} disabled={expandedLogs.length === 0} className="gap-1.5">
+                    {logCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    {logCopied ? 'Copied' : 'Copy'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="gap-1.5 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => {
+                      if (studioSection === 'parallel') {
+                        if (selectedSequence) handleClearParallelErrors(selectedSequence.id)
+                      } else {
+                        handleClearSequenceErrors()
+                      }
+                    }}
+                    disabled={!expandedHasErrors}
+                  >
+                    <CircleX className="h-3.5 w-3.5" />
+                    Clear Errors
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => {
+                      if (studioSection === 'parallel') {
+                        if (selectedSequence) handleClearParallelLogs(selectedSequence.id)
+                      } else {
+                        handleClearSequenceLogs()
+                      }
+                    }}
+                    disabled={expandedLogs.length === 0 && !expandedHasErrors}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear Logs
+                  </Button>
+                  <Button onClick={() => setLogExpandedOpen(false)}>Close</Button>
+                </DialogFooter>
+              </>
+            )
+          })()}
         </DialogContent>
       </Dialog>
 
@@ -6250,21 +6494,74 @@ export function AutomationTab({
         onSelect={handleAddStep}
       />
 
-      {/* Node Configuration Dialog */}
-      <NodeConfigDialog
-        open={configDialogOpen}
-        onOpenChange={setConfigDialogOpen}
-        step={selectedStepId ? steps.find((s) => s.id === selectedStepId) ?? null : null}
-        onSave={handleUpdateStep}
-        onSaveParams={handleUpdateParams}
-        host={host}
-        alePort={alePort}
-        customPort={customPort}
-        fixedTabDelay={delay}
-        handheldTabDelay={handheldDelay}
-        sequences={sortedSeqs}
-        currentSequenceId={selectedSequenceId}
-        vaultVarNames={vaultVarNames}
+      {/* Node Configuration Dialog (with n8n 3-Pane Input | Parameters | Output) */}
+      {(() => {
+        const editingStep = selectedStepId ? steps.find((s) => s.id === selectedStepId) ?? null : null
+        const upstreamIoMerged: Record<string, string> = {}
+        if (editingStep) {
+          for (const e of edges) {
+            if (e.to === editingStep.id) {
+              const srcIo = effectiveCanvasNodeIo[e.from]
+              if (srcIo?.output) Object.assign(upstreamIoMerged, srcIo.output)
+            }
+          }
+        }
+        const currentIo = editingStep ? effectiveCanvasNodeIo[editingStep.id] : undefined
+        return (
+          <NodeConfigDialog
+            open={configDialogOpen}
+            onOpenChange={setConfigDialogOpen}
+            step={editingStep}
+            onSave={handleUpdateStep}
+            onSaveParams={handleUpdateParams}
+            host={host}
+            alePort={alePort}
+            customPort={customPort}
+            fixedTabDelay={delay}
+            handheldTabDelay={handheldDelay}
+            sequences={sortedSeqs}
+            currentSequenceId={selectedSequenceId}
+            vaultVarNames={vaultVarNames}
+            upstreamIo={upstreamIoMerged}
+            currentNodeIo={
+              currentIo
+                ? {
+                    input: currentIo.input,
+                    output: currentIo.output,
+                    error: currentIo.error,
+                    durationMs: currentIo.durationMs,
+                  }
+                : undefined
+            }
+            runtimeVars={runVars}
+            onTestStep={(stepId) => handleRunFromNode(stepId, true)}
+          />
+        )
+      })()}
+
+      {/* Central Credentials Store Dialog */}
+      <AutomationCredentialsDialog
+        open={credentialsDialogOpen}
+        onOpenChange={setCredentialsDialogOpen}
+      />
+
+      {/* Run-to-Run Diff Inspector Dialog */}
+      <RunDiffDialog
+        open={runDiffDialogOpen}
+        onOpenChange={setRunDiffDialogOpen}
+        executions={executions}
+      />
+
+      {/* AI Workflow Generator (Text -> Graph) Dialog */}
+      <AiWorkflowGeneratorDialog
+        open={aiBuilderDialogOpen}
+        onOpenChange={setAiBuilderDialogOpen}
+        onInsertSequence={(seq) => {
+          setSequences((prev) => normalizeSequences([...prev, seq]))
+          setSelectedSequenceId(seq.id)
+          if (studioSection === 'parallel') setParallelViewMode('canvas')
+          toast.success(`Inserted workflow "${seq.name}"`)
+        }}
       />
 
       {/* Triggers Manager Dialog */}
@@ -6317,8 +6614,35 @@ export function AutomationTab({
             { id: 'run', label: 'Run Workflow (Scope)', shortcut: 'Play', disabled: sequentialRunning || Boolean(replayingRun), run: () => confirmManualRun(() => void handleRun()) },
             { id: 'debug', label: 'Debug Run (Step-by-step)', disabled: isRunning || Boolean(replayingRun), run: () => confirmManualRun(() => void handleRun(undefined, { debugMode: 'step' })) },
             { id: 'stop', label: 'Stop Execution', disabled: !isRunning, run: handleStop },
+            {
+              id: 'clear-errors',
+              label: 'Clear Errors & Failed Node States',
+              hint: studioSection === 'parallel' ? selectedSequence?.name : 'Sequence Studio',
+              run: () => {
+                if (studioSection === 'parallel') {
+                  if (selectedSequence) handleClearParallelErrors(selectedSequence.id)
+                } else {
+                  handleClearSequenceErrors()
+                }
+              },
+            },
+            {
+              id: 'clear-logs',
+              label: 'Clear Activity Logs',
+              hint: studioSection === 'parallel' ? selectedSequence?.name : 'Sequence Studio',
+              run: () => {
+                if (studioSection === 'parallel') {
+                  if (selectedSequence) handleClearParallelLogs(selectedSequence.id)
+                } else {
+                  handleClearSequenceLogs()
+                }
+              },
+            },
             { id: 'heatmap', label: heatmapEnabled ? 'Disable Duration Heatmap' : 'Enable Duration Heatmap', run: () => setHeatmapEnabled((v) => !v) },
             { id: 'focus', label: focusMode ? 'Exit Focus Mode' : 'Enter Focus Mode', shortcut: 'Esc', run: handleToggleFocusMode },
+            { id: 'ai-builder', label: 'AI Workflow Generator (Text → Graph)', hint: 'Generate nodes', run: () => setAiBuilderDialogOpen(true) },
+            { id: 'credentials', label: 'Open Central Credentials Store', hint: 'DB / SFTP / S3 / API', run: () => setCredentialsDialogOpen(true) },
+            { id: 'run-diff', label: 'Open Run-to-Run Diff Inspector', hint: `${executions.length} runs`, run: () => setRunDiffDialogOpen(true) },
             { id: 'triggers', label: 'Open Triggers Manager', run: () => setTriggersDialogOpen(true) },
             { id: 'vault', label: 'Open Vault & Env Profiles', run: () => setVaultDialogOpen(true) },
             { id: 'expr', label: 'Open Expression Playground', run: () => setExprPlaygroundOpen(true) },
@@ -6381,6 +6705,7 @@ export function AutomationTab({
         open={shareCodeOpen}
         onOpenChange={setShareCodeOpen}
         sequences={sortedSeqs}
+        selectedSequenceId={selectedSequenceId}
         onImportSequences={(imported) => {
           setSequences((prev) => normalizeSequences([...prev, ...imported]))
           setSelectedSequenceId(imported[0]?.id ?? null)

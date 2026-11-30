@@ -78,24 +78,28 @@ import {
   drawFloaters,
   drawGlow,
   drawGround,
+  drawHoverRing,
   drawItem,
   drawParticles,
   drawPresent,
   drawSky,
   drawSnowball,
+  drawTargetMarker,
   drawTrain,
   drawTree,
+  drawWishingStar,
   itemHeight,
   itemWidth,
   type ElfPose,
   type Floater,
   type Particle,
 } from './workshop-draw'
+import { PROP_ANCHORS } from './workshop-village'
 import { chatBubble, crispScale, drawHexText, drawPixelSprite, hexTextWidth, iconBubble, pixelBanner } from './workshop-pixel'
 import { CHARACTER_STRIDE_PX } from './workshop-character-art'
-import { playBell, playBlip, playChime, playFanfare, playLoot, playSplat, playThrow, playUnlock } from './workshop-sound'
+import { playBell, playBlip, playChime, playFanfare, playJump, playLoot, playSplat, playThrow, playUnlock, playWarm, playWingFlap, playWish } from './workshop-sound'
 
-export const PANEL_H = 164
+export const PANEL_H = 244
 export const MINI_W = 112
 export const MINI_H = 30
 export const PEER_TIMEOUT_MS = 5000
@@ -249,6 +253,9 @@ export type GameEvent =
   | { kind: 'chat'; name: string; self: boolean }
   | { kind: 'daily'; streak: number }
 
+export type WorldProp = 'campfire' | 'snowman' | 'tree' | 'mailbox'
+type WishingStar = { x: number; y: number; phase: number; born: number }
+
 export type Game = {
   room: string
   self: SelfElf
@@ -272,7 +279,7 @@ export type Game = {
   stage: TreeStage
   celebrateUntil: number
   quietUntil: number
-  keys: { left: boolean; right: boolean }
+  keys: { left: boolean; right: boolean; sprint: boolean }
   jumpQueued: boolean
   seq: number
   lastSent: number
@@ -291,6 +298,13 @@ export type Game = {
   /** Epoch ms until which a missing partner does not cancel the trade. */
   tradeHeld: number | null
   events: GameEvent[]
+  /** Interactive world state (purely local flair). */
+  hoverElfId: string | null
+  hoverProp: WorldProp | null
+  lastPropAt: Partial<Record<WorldProp, number>>
+  snowStreak: number
+  wishingStar: WishingStar | null
+  nextStarAt: number
   /** Bumped whenever something the React UI shows (bag, trade, roster extras) changes. */
   version: number
 }
@@ -322,9 +336,9 @@ export function layoutFor(width: number, height: number): Layout {
     elfH,
     presentH: PRESENT_ROWS * px,
     groundY,
-    treeH: clamp(height - 34, 24, 100),
-    treeCx: width - 56,
-    maxJump: clamp(groundY - elfH - 22, 6, 46),
+    treeH: clamp(height - 54, 24, 134),
+    treeCx: width - 62,
+    maxJump: clamp(groundY - elfH - 36, 6, 64),
   }
 }
 
@@ -395,7 +409,7 @@ export function createGame(room: string, name: string, hat: number, profile: Wor
     stage: treeStage(treeTotal(day.tree)),
     celebrateUntil: 0,
     quietUntil: now + JOIN_QUIET_MS,
-    keys: { left: false, right: false },
+    keys: { left: false, right: false, sprint: false },
     jumpQueued: false,
     seq: 0,
     lastSent: 0,
@@ -413,6 +427,12 @@ export function createGame(room: string, name: string, hat: number, profile: Wor
     trade: null,
     tradeHeld: null,
     events: [],
+    hoverElfId: null,
+    hoverProp: null,
+    lastPropAt: {},
+    snowStreak: 0,
+    wishingStar: null,
+    nextStarAt: now + 22_000 + Math.random() * 18_000,
     version: 0,
   }
   syncSelf(game)
@@ -731,6 +751,8 @@ export function receive(game: Game, msg: WorkshopMessage, net: Net) {
       }
       if (msg.sh !== undefined) peer.equip.shirt = wearableOrNull(msg.sh, 'shirt')
       if (msg.wg !== undefined) peer.equip.wings = wearableOrNull(msg.wg, 'wings')
+      if (msg.mt !== undefined) peer.equip.mount = wearableOrNull(msg.mt, 'mount')
+      if (msg.tt !== undefined) peer.equip.title = wearableOrNull(msg.tt, 'title')
       if (msg.ti !== undefined) peer.title = ACHIEVEMENT_BY_ID.has(msg.ti) ? msg.ti : ''
       if (msg.pf !== undefined) peer.prestige = msg.pf
       if (msg.tree && mergeTreeCounts(game.tree, msg.tree)) treeChanged(game, net)
@@ -961,6 +983,19 @@ function updateCosmetics(game: Game, e: ElfBase, moved: number, dt: number) {
   } else {
     e.petX = null
   }
+  if (e.equip.mount === 'john-deer-tractor' && moved > 0 && e.lift <= 2 && Math.random() < Math.min(0.45, dt * 10)) {
+    game.particles.push({
+      x: e.x * game.width + e.dir * L.px * 4.5,
+      y: L.groundY - L.px * 8.5,
+      vx: -e.dir * (8 + Math.random() * 10),
+      vy: -22 - Math.random() * 14,
+      age: 0,
+      ttl: 0.55 + Math.random() * 0.25,
+      size: 2,
+      color: '#cbd5e1',
+      gravity: -10,
+    })
+  }
   const trail = e.equip.trail ? TRAILS[e.equip.trail] : undefined
   if (!trail || moved <= 0 || e.lift > 2) return
   e.trailAcc += moved
@@ -991,7 +1026,8 @@ export function step(game: Game, dt: number, now: number, focused: boolean, net:
   }
   const dizzy = now < s.dizzyUntil
   const buffed = now < s.buffUntil
-  const speedMul = (dizzy ? 0.35 : 1) * (buffed ? s.buffSpeed : 1)
+  const sprinting = game.keys.sprint && input !== 0 && !dizzy
+  const speedMul = (dizzy ? 0.35 : 1) * (buffed ? s.buffSpeed : 1) * (sprinting ? 1.45 : 1)
   const jumpMul = buffed ? s.buffJump : 1
   let selfMoved = 0
   if (dir !== 0) {
@@ -1001,24 +1037,44 @@ export function step(game: Game, dt: number, now: number, focused: boolean, net:
     s.x = nx
     s.dir = dir > 0 ? 1 : -1
     s.moving = true
+    if (sprinting && s.lift === 0 && Math.random() < Math.min(0.6, dt * 16)) {
+      game.particles.push({
+        x: s.x * width - s.dir * L.px * 2,
+        y: L.groundY - 1,
+        vx: -s.dir * (18 + Math.random() * 20),
+        vy: -14 - Math.random() * 14,
+        age: 0,
+        ttl: 0.36,
+        size: 2,
+        color: '#f1f8fb',
+        gravity: 90,
+      })
+    }
   } else {
     s.moving = false
   }
 
+  const wasAirborne = s.lift > 2
   if (s.lift === 0) s.wingJumped = false
   if (game.jumpQueued && !dizzy) {
-    if (s.lift === 0) s.jumpV = Math.sqrt(2 * GRAVITY * L.maxJump * jumpMul)
-    else if (s.equip.wings && !s.wingJumped) {
+    if (s.lift === 0) {
+      s.jumpV = Math.sqrt(2 * GRAVITY * L.maxJump * jumpMul)
+      if (net.sound) playJump()
+    } else if (s.equip.wings && !s.wingJumped) {
       s.jumpV = Math.sqrt(2 * GRAVITY * L.maxJump * 0.75 * jumpMul)
       s.wingJumped = true
       burst(game, s.x * width, L.groundY - s.lift - L.elfH * 0.4, 'gold')
+      if (net.sound) playWingFlap()
     }
   }
   game.jumpQueued = false
   if (s.lift > 0 || s.jumpV > 0) {
     s.lift = Math.max(0, s.lift + s.jumpV * dt)
     s.jumpV -= GRAVITY * dt
-    if (s.lift === 0 && s.jumpV < 0) s.jumpV = 0
+    if (s.lift === 0 && s.jumpV < 0) {
+      s.jumpV = 0
+      if (wasAirborne) sprinkle(game, s.x * width, L.groundY - 1, ['#ffffff', '#dbeafe'], 6, 18, 120)
+    }
   }
 
   // Idle elves potter about, but only the player's own moves open presents or grab items.
@@ -1130,6 +1186,14 @@ export function step(game: Game, dt: number, now: number, focused: boolean, net:
         e.dizzyUntil = now + DIZZY_MS
         if (b.from === s.id) {
           game.profile.stats.hits += 1
+          game.snowStreak += 1
+          const streakLabel =
+            game.snowStreak >= 3
+              ? `Snowball Ace! ×${game.snowStreak}`
+              : game.snowStreak === 2
+                ? 'Double bonk! ×2'
+                : 'Direct hit!'
+          float(game, streakLabel, e.x * width, headY(game, e), '#38bdf8')
           markProfile(game, false)
           checkAchievements(game, net)
         }
@@ -1160,6 +1224,34 @@ export function step(game: Game, dt: number, now: number, focused: boolean, net:
     g.next = now + 400
   }
   game.grantQueue = game.grantQueue.filter((g) => g.left > 0)
+
+  // Drifting golden wishing star (purely local cozy flair)
+  if (!game.wishingStar && focused && width >= 420 && now >= game.nextStarAt) {
+    game.wishingStar = { x: 0.14 + Math.random() * 0.66, y: 18, phase: Math.random() * 6, born: now }
+  }
+  if (game.wishingStar) {
+    const star = game.wishingStar
+    star.y += 22 * dt
+    const sx = star.x * width + Math.sin(now / 650 + star.phase) * 14
+    const selfFeet = L.groundY - s.lift
+    const caught =
+      Math.abs(sx - s.x * width) < L.px * 7 &&
+      star.y >= selfFeet - L.elfH - 12 &&
+      star.y <= selfFeet + 4
+    if (caught) {
+      const wishes = ['Make a wish! ★', 'Lucky read! ★', 'Clear skies! ★', 'Cozy shift! ★']
+      const wish = wishes[Math.floor(Math.random() * wishes.length)]
+      burst(game, sx, star.y, 'confetti')
+      float(game, wish, sx, Math.max(24, star.y - 10), '#fde047')
+      if (net.sound) playWish()
+      game.wishingStar = null
+      game.nextStarAt = now + 28_000 + Math.random() * 22_000
+    } else if (star.y > L.groundY - 4 || now - star.born > 14_000) {
+      sprinkle(game, sx, Math.min(star.y, L.groundY - 2), ['#fde047', '#ffffff'], 8, 22, 60)
+      game.wishingStar = null
+      game.nextStarAt = now + 26_000 + Math.random() * 20_000
+    }
+  }
 
   for (const p of game.particles) {
     p.age += dt
@@ -1200,6 +1292,8 @@ export function netTick(game: Game, now: number, send: Net['send']) {
     payload.pf = s.prestige
     payload.sh = s.equip.shirt ?? ''
     payload.wg = s.equip.wings ?? ''
+    payload.mt = s.equip.mount ?? ''
+    payload.tt = s.equip.title ?? ''
     payload.av = { ...s.appearance }
   }
   send(payload)
@@ -1459,12 +1553,123 @@ export function takePlaceable(game: Game, did: string, net: Net, now: number): b
 export function elfAt(game: Game, x: number, y: number): Elf | null {
   const L = game.layout
   const hit = (e: ElfBase) => {
+    const ride = mountRide(e, L.px)
     const feet = L.groundY - e.lift
-    return Math.abs(x - e.x * game.width) < L.px * 6 && y > feet - L.elfH - 6 && y < feet + 3
+    return Math.abs(x - e.x * game.width) < L.px * 6 && y > feet - L.elfH - ride - 6 && y < feet + 3
   }
   if (hit(game.self)) return game.self
   for (const p of game.peers.values()) if (hit(p)) return p
   return null
+}
+
+/** Horizontal canvas coordinate for an interactive village landmark. */
+export function propCenterX(game: Game, prop: WorldProp): number {
+  if (prop === 'tree') return game.layout.treeCx
+  return game.width * PROP_ANCHORS[prop]
+}
+
+/** Hit-test interactive village props (campfire, snowman, tree, Home mailbox). */
+export function propAt(game: Game, x: number, y: number, isHome: boolean): WorldProp | null {
+  const L = game.layout
+  if (game.width >= 460) {
+    const fireX = propCenterX(game, 'campfire')
+    if (Math.abs(x - fireX) <= 22 && y >= L.groundY - 34 && y <= L.groundY + 6) return 'campfire'
+    const snowX = propCenterX(game, 'snowman')
+    if (Math.abs(x - snowX) <= 18 && y >= L.groundY - 44 && y <= L.groundY + 6) return 'snowman'
+    if (isHome) {
+      const mailX = propCenterX(game, 'mailbox')
+      if (Math.abs(x - mailX) <= 18 && y >= L.groundY - 40 && y <= L.groundY + 6) return 'mailbox'
+    }
+  }
+  const treeHalf = Math.max(24, L.treeH * 0.34)
+  if (Math.abs(x - L.treeCx) <= treeHalf && y >= L.groundY - L.treeH - 12 && y <= L.groundY + 4) return 'tree'
+  return null
+}
+
+/** Returns the closest interactive village landmark within standing reach of the player elf. */
+export function nearbyProp(game: Game, isHome: boolean): { prop: WorldProp; label: string } | null {
+  const x = game.self.x * game.width
+  if (game.width < 320) return null
+  const candidates: Array<{ prop: WorldProp; label: string; dist: number; reach: number }> = []
+  if (game.width >= 460) {
+    candidates.push({ prop: 'campfire', label: 'Warm up by fire', dist: Math.abs(x - propCenterX(game, 'campfire')), reach: 38 })
+    candidates.push({ prop: 'snowman', label: 'Pat snowman', dist: Math.abs(x - propCenterX(game, 'snowman')), reach: 34 })
+    if (isHome) {
+      candidates.push({ prop: 'mailbox', label: 'Open mailbox', dist: Math.abs(x - propCenterX(game, 'mailbox')), reach: 36 })
+    }
+  }
+  candidates.push({ prop: 'tree', label: 'Shake tree', dist: Math.abs(x - game.layout.treeCx), reach: 44 })
+  const hit = candidates.filter((c) => c.dist <= c.reach).sort((a, b) => a.dist - b.dist)[0]
+  return hit ? { prop: hit.prop, label: hit.label } : null
+}
+
+/** Triggers a cozy local interaction with a village landmark (campfire, snowman, or tree). */
+export function interactWithProp(game: Game, prop: WorldProp, net: Net, now: number): boolean {
+  if (prop === 'mailbox') return true
+  const last = game.lastPropAt[prop] ?? -Infinity
+  if (now - last < 2200) return false
+  game.lastPropAt[prop] = now
+  const L = game.layout
+  const s = game.self
+  const cx = propCenterX(game, prop)
+
+  if (prop === 'campfire') {
+    s.dizzyUntil = 0
+    if (now >= s.buffUntil || s.buffSpeed < 1.12) {
+      s.buffUntil = Math.max(s.buffUntil, now + 6000)
+      s.buffSpeed = Math.max(s.buffSpeed, 1.12)
+      s.buffJump = Math.max(s.buffJump, 1)
+    }
+    sprinkle(game, cx, L.groundY - 12, ['#fb923c', '#fde047', '#fef9c3', '#f97316'], 20, 42, -35)
+    float(game, 'Cozy! ♥', cx, L.groundY - 38, '#fb923c')
+    if (net.sound) playWarm()
+    return true
+  }
+  if (prop === 'snowman') {
+    s.lastSnow = -Infinity
+    sprinkle(game, cx, L.groundY - 22, ['#ffffff', '#e0f2fe', '#bae6fd'], 18, 45, 90)
+    float(game, 'Fresh snowball!', cx, L.groundY - 46, '#7dd3fc')
+    if (net.sound) playChime()
+    return true
+  }
+  if (prop === 'tree') {
+    game.celebrateUntil = Math.max(game.celebrateUntil, now + 950)
+    sprinkle(game, L.treeCx, L.groundY - L.treeH * 0.65, ['#ffffff', '#fde68a', '#f8fafc', '#f5c542'], 24, 52, 110)
+    float(game, game.stage >= 2 ? 'Sparkling! ★' : 'Jingle!', L.treeCx, L.groundY - L.treeH - 12, '#fde047')
+    if (net.sound) playBell()
+    return true
+  }
+  return false
+}
+
+/** Active consumable buff summary for the floor HUD, or null when idle. */
+export function activeBuffFor(game: Game, now: number): { speed: number; jump: number; remainingSec: number } | null {
+  const s = game.self
+  if (now >= s.buffUntil || (s.buffSpeed <= 1 && s.buffJump <= 1)) return null
+  return {
+    speed: s.buffSpeed,
+    jump: s.buffJump,
+    remainingSec: Math.max(1, Math.ceil((s.buffUntil - now) / 1000)),
+  }
+}
+
+/** Combined visible title for an elf: cloud role/titles, wearable title item, and achievement title. */
+export function displayTitleFor(e: Pick<ElfBase, 'cloudTitle' | 'title' | 'equip'>): string | null {
+  const parts: string[] = []
+  const push = (value: string | null | undefined) => {
+    const trimmed = value?.trim()
+    if (!trimmed) return
+    for (const piece of trimmed.split(' · ')) {
+      const clean = piece.trim()
+      if (clean && clean !== 'Secret Santa' && !parts.includes(clean)) parts.push(clean)
+    }
+  }
+  push(e.cloudTitle)
+  const itemTitle = e.equip.title ? ITEM_BY_ID.get(e.equip.title)?.titleText : undefined
+  push(itemTitle)
+  const achTitle = e.title ? ACHIEVEMENT_BY_ID.get(e.title)?.title : undefined
+  if (!itemTitle) push(achTitle)
+  return parts.length ? parts.join(' · ') : null
 }
 
 export function roster(game: Game): RosterEntry[] {
@@ -1476,7 +1681,7 @@ export function roster(game: Game): RosterEntry[] {
       score: [p.score[0], p.score[1], p.score[2]] as WorkshopScore,
       self: p === game.self,
       leader: p.cloudKing === true,
-      title: p.cloudTitle || ACHIEVEMENT_BY_ID.get(p.title)?.title || null,
+      title: displayTitleFor(p),
       prestige: p.prestige,
       equip: { ...p.equip },
     }))
@@ -1497,16 +1702,40 @@ function drawEpcLabel(ctx: CanvasRenderingContext2D, epc: string, cx: number, bo
   drawHexText(ctx, epc, x + 2, y + 2, 1)
 }
 
-function mountRide(e: ElfBase, px: number): number {
+function mountItem(e: ElfBase): ItemDef | undefined {
+  if (e.equip.mount) {
+    const m = ITEM_BY_ID.get(e.equip.mount)
+    if (m?.kind === 'mount') return m
+  }
   const pet = e.equip.pet ? ITEM_BY_ID.get(e.equip.pet) : undefined
-  return pet?.mount ? Math.round(itemHeight(pet, px) * 0.42) : 0
+  return pet?.mount ? pet : undefined
 }
+
+function mountRide(e: ElfBase, px: number): number {
+  const mount = mountItem(e)
+  return mount ? Math.round(itemHeight(mount, px) * 0.44) : 0
+}
+
+function drawMount(ctx: CanvasRenderingContext2D, e: ElfBase, px: number, groundY: number, lift: number, t: number, x: number) {
+  const mount = mountItem(e)
+  if (!mount) return
+  const rumble = e.moving && lift === 0 ? Math.round(Math.sin(t * 24 + e.x * 30) * 0.5) : 0
+  // The tractor sprite's front hood & exhaust sit on the left, so flip when facing right.
+  const flip = mount.id === 'john-deer-tractor' ? e.dir === 1 : e.dir === -1
+  drawItem(ctx, mount, x, groundY - lift + rumble, px, flip, t)
+}
+
+const HOVER_PETS = new Set(['mini-drone', 'satellite'])
 
 function drawPet(ctx: CanvasRenderingContext2D, e: ElfBase, px: number, groundY: number, t: number, scaleX: (petX: number) => number) {
   const pet = e.equip.pet ? ITEM_BY_ID.get(e.equip.pet) : undefined
-  if (!pet || e.petX === null) return
-  const hop = !pet.mount && e.moving ? Math.round(Math.abs(Math.sin(t * 11 + e.x * 40)) * px * 1.5) : 0
-  drawItem(ctx, pet, scaleX(e.petX), groundY - hop, px, e.dir === -1, t)
+  if (!pet || pet.mount || e.petX === null) return
+  const hover = HOVER_PETS.has(pet.id)
+    ? Math.round(px * 4 + Math.sin(t * 4.2 + e.x * 20) * px * 1.1)
+    : e.moving
+      ? Math.round(Math.abs(Math.sin(t * 11 + e.x * 40)) * px * 1.5)
+      : 0
+  drawItem(ctx, pet, scaleX(e.petX), groundY - hover, px, e.dir === -1, t)
 }
 
 export function renderPanel(ctx: CanvasRenderingContext2D, game: Game, now: number, dpr: number) {
@@ -1532,6 +1761,17 @@ export function renderPanel(ctx: CanvasRenderingContext2D, game: Game, now: numb
   )
   drawGround(ctx, width, height, L.groundY, dark, game.room, t)
   if (game.stage >= 3) drawTrain(ctx, L.treeCx, L.groundY, Math.max(70, L.treeH * 1.5), t)
+
+  if (game.self.manual && game.self.walkTo !== null) {
+    drawTargetMarker(ctx, game.self.walkTo * width, L.groundY, t)
+  }
+  if (game.hoverProp) {
+    drawHoverRing(ctx, propCenterX(game, game.hoverProp), L.groundY, L.px, t, '#f59e0b')
+  }
+  if (game.wishingStar) {
+    const sx = game.wishingStar.x * width + Math.sin(now / 650 + game.wishingStar.phase) * 14
+    drawWishingStar(ctx, sx, game.wishingStar.y, t)
+  }
 
   const signs: { x: number; top: number; text: string }[] = []
   for (const item of game.floorItems.values()) {
@@ -1577,6 +1817,12 @@ export function renderPanel(ctx: CanvasRenderingContext2D, game: Game, now: numb
   for (const e of elves) {
     const self = e === game.self
     const x = e.x * width
+    const ride = mountRide(e, L.px)
+    const title = displayTitleFor(e)
+    if (!self && game.hoverElfId === e.id) {
+      drawHoverRing(ctx, x, L.groundY, L.px, t, '#38bdf8')
+    }
+    drawMount(ctx, e, L.px, L.groundY + 1, e.lift, t, x)
     const top = drawElf(
       ctx,
       {
@@ -1593,8 +1839,8 @@ export function renderPanel(ctx: CanvasRenderingContext2D, game: Game, now: numb
         hatItem: e.equip.hat ? ITEM_BY_ID.get(e.equip.hat) ?? null : null,
         shirtItem: e.equip.shirt ? ITEM_BY_ID.get(e.equip.shirt) ?? null : null,
         wingsItem: e.equip.wings ? ITEM_BY_ID.get(e.equip.wings) ?? null : null,
-        ride: mountRide(e, L.px),
-        label: `${e.name}${e.signedIn ? ' ✓' : ''}${e.cloudTitle ? ' · ' + e.cloudTitle : ''}`,
+        ride,
+        label: `${e.name}${e.signedIn ? ' ✓' : ''}${title ? ' · ' + title : ''}`,
         trim: e.prestige >= 1 ? rarityColor(e.prestige) : null,
         self,
         bell: Math.max(0, (e.bellUntil - now) / BELL_MS),
@@ -1602,7 +1848,7 @@ export function renderPanel(ctx: CanvasRenderingContext2D, game: Game, now: numb
       t,
       dark,
     )
-    if (now < e.dizzyUntil) drawDizzy(ctx, x, L.groundY - e.lift - L.elfH + L.px * 3, t, L.px)
+    if (now < e.dizzyUntil) drawDizzy(ctx, x, L.groundY - e.lift - ride - L.elfH + L.px * 3, t, L.px)
     overlays.push(() => {
       let bottom = top
       if (e.chat && now < e.chat.until) {
@@ -1686,13 +1932,15 @@ export function renderMini(ctx: CanvasRenderingContext2D, game: Game, now: numbe
   for (const e of elves) drawPet(ctx, e, 1, groundY + 1, t, (petX) => sx(petX / Math.max(1, game.width)))
   for (const e of elves) {
     const x = sx(e.x)
+    const miniLift = e.lift * sy * 0.5
+    drawMount(ctx, e, 1, groundY + 1, miniLift, t, x)
     const top = drawElf(
       ctx,
       {
         px: 1,
         x,
         groundY: groundY + 1,
-        lift: e.lift * sy * 0.5,
+        lift: miniLift,
         dir: e.dir,
         outfit: e.hat,
         appearance: e.appearance,

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { BASE_OUTFITS, DEFAULT_APPEARANCE, HAIR_COLORS, HAIR_STYLES, SKIN_TONES, isElfAppearance, parseElfAppearance, type ElfAppearance } from '../workshop-appearance'
-import { PROFILE_KEY, addToBag, loadProfile, newProfile, saveProfile } from '../workshop-profile'
+import { PROFILE_KEY, addToBag, loadProfile, newProfile, saveProfile, unlockAchievements } from '../workshop-profile'
 import { WORKSHOP_MAX_PACKET_BYTES, decodeWorkshopPacket, encodeWorkshopPacket, parseWorkshopMessage, type WorkshopPayload } from '../workshop-protocol'
-import { createGame, customizeElf, equipFromBag, netTick, receive } from '../../components/workshop/workshop-engine'
+import { createGame, customizeElf, displayTitleFor, equipFromBag, netTick, receive } from '../../components/workshop/workshop-engine'
 
 const look: ElfAppearance = { gender: 'female', skin: 4, hairStyle: 'braids', hairColor: 4, outfit: 2, starterHat: false }
 const state = { id: 'peer0000', seq: 1, t: 'state' as const, name: 'Snow', hat: 2, x: 0.5, y: 0, dir: 1 as const, mv: false }
@@ -109,5 +109,35 @@ describe('elf appearance saves and compatibility', () => {
     sender.self.moving = true
     netTick(sender, 10_200, payload => { sent.push(payload) })
     expect(sent[1]).not.toHaveProperty('av')
+  })
+
+  it('syncs curly hair, mounts, wearable titles, and unlocks the Java Engineer achievement', () => {
+    const profile = newProfile()
+    const curlyLook: ElfAppearance = { ...look, hairStyle: 'curly' }
+    addToBag(profile, 'john-deer-tractor', 'present')
+    addToBag(profile, 'title-qa', 'present')
+    addToBag(profile, 'java-king-coffee', 'present')
+    expect(unlockAchievements(profile)).toContain('java-engineer')
+
+    const sender = createGame('anexya-general', 'CurlyElf', 0, profile)
+    expect(customizeElf(sender, curlyLook)).toBe(true)
+    equipFromBag(sender, 'mount', 'john-deer-tractor')
+    equipFromBag(sender, 'title', 'title-qa')
+    expect(displayTitleFor(sender.self)).toBe('QA Engineer')
+
+    const sent: WorkshopPayload[] = []
+    netTick(sender, 10_000, payload => { sent.push(payload) })
+    const full = sent[0]
+    expect(full).toMatchObject({ t: 'state', av: curlyLook, mt: 'john-deer-tractor', tt: 'title-qa' })
+    const wire = encodeWorkshopPacket('anexya-general', { ...state, ...full })
+    expect(wire).not.toBeNull()
+    const decoded = decodeWorkshopPacket(wire!, 'anexya-general')!
+    const receiver = createGame('anexya-general', 'Peer', 0, newProfile())
+    receive(receiver, decoded, net)
+    const peer = receiver.peers.get(state.id)!
+    expect(peer.appearance.hairStyle).toBe('curly')
+    expect(peer.equip.mount).toBe('john-deer-tractor')
+    expect(peer.equip.title).toBe('title-qa')
+    expect(displayTitleFor(peer)).toBe('QA Engineer')
   })
 })

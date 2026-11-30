@@ -106,6 +106,15 @@ export const ParallelWorkflowsSidebar = memo(function ParallelWorkflowsSidebar({
 }: ParallelWorkflowsSidebarProps) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [folderFilter, setFolderFilter] = useState<string>('all')
+
+  const folders = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of sequences) {
+      if (s.folder?.trim()) set.add(s.folder.trim())
+    }
+    return Array.from(set).sort()
+  }, [sequences])
 
   const activeCount = useMemo(
     () => sequences.filter((s) => summaries[s.id]?.active).length,
@@ -130,13 +139,17 @@ export const ParallelWorkflowsSidebar = memo(function ParallelWorkflowsSidebar({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return sequences.filter((s) => {
-      if (q && !s.name.toLowerCase().includes(q)) return false
+      if (folderFilter !== 'all' && (s.folder?.trim() || '') !== folderFilter) return false
+      if (q) {
+        const hay = `${s.name} ${s.folder ?? ''} ${(s.tags ?? []).join(' ')}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
       const sum = summaries[s.id]
       if (statusFilter === 'active' && !sum?.active) return false
       if (statusFilter === 'error' && sum?.status !== 'error') return false
       return true
     })
-  }, [sequences, search, statusFilter, summaries])
+  }, [sequences, search, statusFilter, folderFilter, summaries])
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card/70">
@@ -290,6 +303,38 @@ export const ParallelWorkflowsSidebar = memo(function ParallelWorkflowsSidebar({
                 )
               })}
             </div>
+
+            {folders.length > 0 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter('all')}
+                  className={cn(
+                    'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium border transition-colors',
+                    folderFilter === 'all'
+                      ? 'border-primary/50 bg-primary/15 text-primary'
+                      : 'border-border/50 text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  All folders
+                </button>
+                {folders.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFolderFilter(f)}
+                    className={cn(
+                      'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium border transition-colors',
+                      folderFilter === f
+                        ? 'border-primary/50 bg-primary/15 text-primary'
+                        : 'border-border/50 text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Workflow Cards List */}
@@ -386,7 +431,23 @@ export const ParallelWorkflowsSidebar = memo(function ParallelWorkflowsSidebar({
                             autoFocus
                           />
                         ) : (
-                          <span className="truncate text-xs font-semibold text-foreground">{seq.name}</span>
+                          <div className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold text-foreground">{seq.name}</span>
+                            {(seq.folder || (seq.tags && seq.tags.length > 0)) && (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                {seq.folder && (
+                                  <span className="rounded bg-muted px-1 py-px text-[9px] font-medium text-muted-foreground">
+                                    {seq.folder}
+                                  </span>
+                                )}
+                                {(seq.tags ?? []).slice(0, 3).map((tag) => (
+                                  <span key={tag} className="rounded bg-primary/10 px-1 py-px font-mono text-[9px] text-primary">
+                                    #{tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
 

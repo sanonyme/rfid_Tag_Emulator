@@ -23,10 +23,15 @@ import {
   Smartphone,
   Sparkles,
   Loader2,
+  Braces,
+  FileSpreadsheet,
+  Activity,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { JsonTree } from '../automation/JsonTree'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 
-export type ViewerMode = 'table' | 'formatted' | 'hex' | 'image' | 'editor'
+export type ViewerMode = 'table' | 'jsontree' | 'formatted' | 'hex' | 'image' | 'pdf' | 'xlsx' | 'editor'
 
 interface SftpFileViewerDialogProps {
   open: boolean
@@ -44,9 +49,12 @@ interface SftpFileViewerDialogProps {
 function detectDefaultMode(fileName: string, isBinary?: boolean): ViewerMode {
   const ext = fileName.split('.').pop()?.toLowerCase() || ''
   if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico'].includes(ext)) return 'image'
+  if (ext === 'pdf') return 'pdf'
+  if (ext === 'xlsx') return 'xlsx'
   if (isBinary) return 'hex'
   if (['csv', 'tsv'].includes(ext)) return 'table'
-  if (['json', 'xml', 'yaml', 'yml'].includes(ext)) return 'formatted'
+  if (ext === 'json') return 'jsontree'
+  if (['xml', 'yaml', 'yml'].includes(ext)) return 'formatted'
   if (['bin', 'dat', 'hex', 'dump'].includes(ext)) return 'hex'
   return 'editor'
 }
@@ -219,6 +227,65 @@ export function SftpFileViewerDialog({
     return formatHexDump(isBinary ? content : editDraft, isBinary)
   }, [mode, editDraft, content, isBinary])
 
+  const parsedJsonTree = useMemo(() => {
+    if (isBinary) return null
+    const trimmed = editDraft.trim()
+    if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return null
+    try {
+      return JSON.parse(trimmed)
+    } catch {
+      return null
+    }
+  }, [editDraft, isBinary])
+
+  const extLower = fileName.split('.').pop()?.toLowerCase() || ''
+  const isPdf = extLower === 'pdf'
+  const isXlsx = extLower === 'xlsx'
+  const pdfSrc = useMemo(() => {
+    if (!isPdf || !content || !isBinary) return null
+    return `data:application/pdf;base64,${content}`
+  }, [isPdf, content, isBinary])
+
+  const [xlsxSheets, setXlsxSheets] = useState<Array<{ name: string; rows: string[][] }>>([])
+  const [xlsxActiveSheet, setXlsxActiveSheet] = useState(0)
+  const [xlsxError, setXlsxError] = useState('')
+
+  useEffect(() => {
+    if (!open || !isXlsx || !isBinary || !content) {
+      setXlsxSheets([])
+      setXlsxError('')
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const ExcelJS = await import('exceljs')
+        const wb = new ExcelJS.Workbook()
+        const bin = atob(content)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        await wb.xlsx.load(bytes.buffer)
+        if (cancelled) return
+        const parsed: Array<{ name: string; rows: string[][] }> = []
+        wb.eachSheet((ws) => {
+          const rows: string[][] = []
+          ws.eachRow((row, rNum) => {
+            if (rNum > 500) return
+            const vals = Array.isArray(row.values) ? row.values.slice(1) : []
+            rows.push(vals.map((v) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v))))
+          })
+          parsed.push({ name: ws.name, rows })
+        })
+        setXlsxSheets(parsed)
+        setXlsxActiveSheet(0)
+        setXlsxError('')
+      } catch (e) {
+        if (!cancelled) setXlsxError(e instanceof Error ? e.message : 'Failed to parse XLSX')
+      }
+    })()
+    return () => { cancelled = true }
+  }, [open, isXlsx, isBinary, content])
+
   const imageSrc = useMemo(() => {
     if (!content) return null
     const mime = imageMimeFromName(fileName)
@@ -300,7 +367,59 @@ export function SftpFileViewerDialog({
             </div>
 
             {/* View Mode Selector Tabs — keep clear of DialogContent close (absolute right-4 top-4) */}
-            <div className="flex items-center gap-1 bg-muted/40 p-1 rounded-lg border border-border/50 shrink-0 mr-1">
+            <div className="flex flex-wrap items-center gap-1 bg-muted/40 p-1 rounded-lg border border-border/50 shrink-0 mr-1">
+              {!isBinary && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs gap-1 text-primary"
+                  title="Open file in System Log Analyzer"
+                  onClick={() => {
+                    crossTabBridge.dispatch({
+                      kind: 'open-log-analyzer',
+                      fileName,
+                      content: editDraft,
+                    })
+                    onOpenChange(false)
+                  }}
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Analyze</span>
+                </Button>
+              )}
+              {isXlsx && (
+                <Button
+                  variant={mode === 'xlsx' ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-7 px-2.5 text-xs gap-1.5"
+                  onClick={() => setMode('xlsx')}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  XLSX
+                </Button>
+              )}
+              {isPdf && (
+                <Button
+                  variant={mode === 'pdf' ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-7 px-2.5 text-xs gap-1.5"
+                  onClick={() => setMode('pdf')}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF
+                </Button>
+              )}
+              {parsedJsonTree !== null && (
+                <Button
+                  variant={mode === 'jsontree' ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-7 px-2.5 text-xs gap-1.5"
+                  onClick={() => setMode('jsontree')}
+                >
+                  <Braces className="w-3.5 h-3.5" />
+                  JSON Tree
+                </Button>
+              )}
               {(isCsv || isTsv) && (
                 <Button
                   variant={mode === 'table' ? 'secondary' : 'ghost'}
@@ -395,6 +514,68 @@ export function SftpFileViewerDialog({
 
         {/* Body View Area */}
         <div className="flex-1 min-h-[380px] max-h-[55vh] overflow-auto p-4 flex flex-col">
+          {mode === 'jsontree' && parsedJsonTree !== null && (
+            <div className="flex-1 overflow-auto rounded-lg border border-border/60 bg-card p-3 text-xs">
+              <JsonTree data={parsedJsonTree} />
+            </div>
+          )}
+
+          {mode === 'pdf' && (
+            <div className="flex-1 min-h-[380px] rounded-lg border border-border/60 overflow-hidden bg-muted/20">
+              {pdfSrc ? (
+                <iframe src={pdfSrc} title={fileName} className="h-[50vh] w-full border-0" />
+              ) : (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  Unable to render PDF preview.
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'xlsx' && (
+            <div className="flex flex-col flex-1 min-h-0 gap-2">
+              {xlsxError ? (
+                <div className="p-4 text-xs text-destructive">{xlsxError}</div>
+              ) : xlsxSheets.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">Loading spreadsheet…</div>
+              ) : (
+                <>
+                  {xlsxSheets.length > 1 && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {xlsxSheets.map((s, idx) => (
+                        <Button
+                          key={s.name}
+                          size="sm"
+                          variant={xlsxActiveSheet === idx ? 'secondary' : 'ghost'}
+                          className="h-6 px-2.5 text-xs"
+                          onClick={() => setXlsxActiveSheet(idx)}
+                        >
+                          {s.name}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex-1 overflow-auto rounded-lg border border-border/60 bg-card">
+                    <table className="w-full text-xs border-collapse font-mono">
+                      <tbody>
+                        {(xlsxSheets[xlsxActiveSheet]?.rows ?? []).map((row, rIdx) => (
+                          <tr key={rIdx} className={rIdx === 0 ? 'bg-muted/50 font-semibold border-b border-border/60' : 'border-b border-border/30 hover:bg-muted/25'}>
+                            <td className="px-2 py-1 text-muted-foreground w-10 text-center">{rIdx + 1}</td>
+                            {row.map((cell, cIdx) => (
+                              <td key={cIdx} className="px-2.5 py-1 max-w-[220px] truncate" title={cell}>
+                                {cell}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {mode === 'table' && (
             <div className="flex flex-col flex-1 min-h-0 gap-3">
               <div className="flex items-center justify-between gap-2 shrink-0">

@@ -33,6 +33,9 @@ import {
   Eye,
   GitCompare,
   ShieldCheck,
+  Terminal,
+  ArrowLeftRight,
+  HardDrive,
 } from 'lucide-react'
 
 function ToolbarSep() {
@@ -115,6 +118,11 @@ export interface SftpToolbarProps {
   onDiff?: () => void
   onChecksum?: () => void
   showMigrate?: boolean
+  onGrep?: () => void
+  onSync?: () => void
+  onDiskUsage?: () => void
+  onBatchRename?: () => void
+  onOpenTerminal?: () => void
 }
 
 export function SftpToolbar({
@@ -150,6 +158,11 @@ export function SftpToolbar({
   onDiff,
   onChecksum,
   showMigrate = true,
+  onGrep,
+  onSync,
+  onDiskUsage,
+  onBatchRename,
+  onOpenTerminal,
 }: SftpToolbarProps) {
   const [newOpen, setNewOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -308,42 +321,95 @@ export function SftpToolbar({
             Folders first
           </label>
 
-          {showMigrate && (
-            <div className="relative shrink-0" ref={moreRef}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setMoreOpen((v) => !v)}
-                  >
-                    <MoreHorizontal className="w-4 h-4" />
-                    <span className="sr-only">More</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">More tools</TooltipContent>
-              </Tooltip>
-              {moreOpen && (
-                <div
-                  className="absolute right-0 top-full z-50 mt-1 min-w-[180px] rounded-md border border-border/60 bg-popover py-1 shadow-lg animate-in fade-in-0 zoom-in-95"
+          <div className="relative shrink-0" ref={moreRef}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => setMoreOpen((v) => !v)}
                 >
+                  <MoreHorizontal className="w-4 h-4" />
+                  <span className="sr-only">More</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">More tools (Grep, Sync, Disk Usage, Batch Rename, Terminal)</TooltipContent>
+            </Tooltip>
+            {moreOpen && (
+              <div
+                className="absolute right-0 top-full z-50 mt-1 min-w-[215px] rounded-md border border-border/60 bg-popover py-1 shadow-lg animate-in fade-in-0 zoom-in-95"
+              >
+                {onGrep && (
                   <button
                     type="button"
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left text-amber-600 dark:text-amber-400"
-                    onClick={() => {
-                      setMoreOpen(false)
-                      onMigrateOpen()
-                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left"
+                    onClick={() => { setMoreOpen(false); onGrep() }}
                   >
-                    <Database className="w-3.5 h-3.5 shrink-0" />
-                    Migrate cleanup
+                    <Search className="w-3.5 h-3.5 shrink-0 text-primary" />
+                    Search inside files (grep)
                   </button>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+                {onSync && (
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left"
+                    onClick={() => { setMoreOpen(false); onSync() }}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5 shrink-0 text-primary" />
+                    Directory sync preview…
+                  </button>
+                )}
+                {onDiskUsage && (
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left"
+                    onClick={() => { setMoreOpen(false); onDiskUsage() }}
+                  >
+                    <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                    Disk usage analyzer
+                  </button>
+                )}
+                {onBatchRename && (
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left"
+                    onClick={() => { setMoreOpen(false); onBatchRename() }}
+                  >
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    Batch regex rename…
+                  </button>
+                )}
+                {onOpenTerminal && (
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left"
+                    onClick={() => { setMoreOpen(false); onOpenTerminal() }}
+                  >
+                    <Terminal className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                    Open terminal here
+                  </button>
+                )}
+                {showMigrate && (
+                  <>
+                    <div className="my-1 border-t border-border/50" />
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left text-amber-600 dark:text-amber-400"
+                      onClick={() => {
+                        setMoreOpen(false)
+                        onMigrateOpen()
+                      }}
+                    >
+                      <Database className="w-3.5 h-3.5 shrink-0" />
+                      Migrate cleanup
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {showActionsRow && (

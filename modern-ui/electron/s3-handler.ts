@@ -48,6 +48,12 @@ interface S3Session {
   client: S3Client
   bucket: string
   prefix: string
+  region: string
+  accessKeyId: string
+  secretAccessKey: string
+  sessionToken?: string
+  endpoint?: string
+  forcePathStyle?: boolean
   findCancelRequested: boolean
 }
 
@@ -55,6 +61,10 @@ const sessions = new Map<string, S3Session>()
 
 export function hasS3Session(sessionId: string): boolean {
   return sessions.has(sessionId)
+}
+
+export function getS3SessionRaw(sessionId: string): S3Session | null {
+  return sessions.get(sessionId) ?? null
 }
 
 export function getActiveS3SessionId(): string | null {
@@ -292,22 +302,27 @@ export async function s3Connect(
     client = next
   }
 
+  let resolvedRegion = region
+  let usedPathStyle = Boolean(endpoint)
   try {
     try {
       await probe(client)
     } catch (first) {
       const hinted = bucketRegionFromError(first)
       if (hinted && hinted !== region && !endpoint) {
+        resolvedRegion = hinted
         replaceClient(createS3Client({ ...creds, region: hinted }))
         try {
           await probe(client)
         } catch (second) {
+          usedPathStyle = true
           replaceClient(createS3Client({ ...creds, region: hinted, forcePathStyle: true }))
           await probe(client).catch(() => {
             throw second
           })
         }
       } else if (!endpoint) {
+        usedPathStyle = true
         replaceClient(createS3Client({ ...creds, forcePathStyle: true }))
         await probe(client).catch(() => {
           throw first
@@ -330,6 +345,12 @@ export async function s3Connect(
     client,
     bucket,
     prefix: normalizeS3Prefix(options.prefix ?? ''),
+    region: resolvedRegion,
+    accessKeyId: assumed.accessKeyId,
+    secretAccessKey: assumed.secretAccessKey,
+    sessionToken: assumed.sessionToken,
+    endpoint: endpoint || undefined,
+    forcePathStyle: usedPathStyle,
     findCancelRequested: false,
   })
   return { ok: true, sessionId }

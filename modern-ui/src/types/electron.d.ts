@@ -322,12 +322,116 @@ export interface ElectronAPI {
     user: string,
     password: string,
     port?: number,
-    options?: { engine?: 'mysql' | 'postgres'; database?: string; ssl?: boolean; port?: number },
+    options?: {
+      engine?: 'mysql' | 'postgres'
+      database?: string
+      ssl?: boolean
+      port?: number
+      sessionId?: string
+      sshTunnel?: {
+        enabled?: boolean
+        sshHost: string
+        sshPort?: number
+        sshUser: string
+        sshPassword?: string
+        sshPrivateKeyPath?: string
+        sshPassphrase?: string
+      }
+    },
   ) => Promise<
-    | { ok: true; databases: string[]; engine?: 'mysql' | 'postgres' }
+    | { ok: true; databases: string[]; engine?: 'mysql' | 'postgres'; sessionId?: string }
     | { ok: false; error: string }
   >
-  dbDisconnect: () => Promise<void>
+  dbDisconnect: (sessionId?: string) => Promise<void>
+  dbSwitchSession?: (sessionId: string) => Promise<{ ok: true; connected: boolean; engine: 'mysql' | 'postgres' }>
+  dbListActiveSessions?: () => Promise<Array<{ sessionId: string; engine: 'mysql' | 'postgres'; hostLabel: string }>>
+  dbGetProcesslist?: (sessionId?: string) => Promise<
+    | {
+        ok: true
+        processes: Array<{
+          id: number | string
+          user: string
+          host: string
+          database: string
+          command: string
+          timeSec: number
+          state: string
+          info: string
+        }>
+      }
+    | { ok: false; error: string }
+  >
+  dbKillQuery?: (pid: number | string, sessionId?: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  dbGetDiskUsage?: (database?: string, sessionId?: string) => Promise<
+    | {
+        ok: true
+        tables: Array<{
+          database: string
+          table: string
+          rows: number
+          dataBytes: number
+          indexBytes: number
+          totalBytes: number
+        }>
+        totalBytes: number
+      }
+    | { ok: false; error: string }
+  >
+  dbGetFullSchemaDiff?: (database: string, sessionId?: string) => Promise<
+    | {
+        ok: true
+        engine: 'mysql' | 'postgres'
+        tables: Array<{
+          name: string
+          columns: Array<{
+            name: string
+            type: string
+            nullable: boolean
+            defaultValue: string | null
+            key?: string
+          }>
+        }>
+      }
+    | { ok: false; error: string }
+  >
+  dbFetchForeignRow?: (
+    database: string,
+    table: string,
+    column: string,
+    value: unknown,
+    sessionId?: string,
+  ) => Promise<{ ok: true; row: Record<string, unknown> | null } | { ok: false; error: string }>
+  dbExecBatchTx?: (
+    database: string,
+    statements: Array<{ sql: string; params?: unknown[] }>,
+    sessionId?: string,
+  ) => Promise<{ ok: true; executed: number } | { ok: false; error: string }>
+  dbRunMultiQuery?: (script: string, database?: string, sessionId?: string) => Promise<
+    | {
+        ok: true
+        results: Array<{
+          sql: string
+          columns: string[]
+          rows: Record<string, unknown>[]
+          affectedRows: number
+          message: string
+          durationMs: number
+          error?: string
+        }>
+      }
+    | { ok: false; error: string }
+  >
+  dbDumpTablesSql?: (
+    database: string,
+    tables: string[],
+    opts?: { includeSchema?: boolean; includeData?: boolean; maxRowsPerTable?: number },
+    sessionId?: string,
+  ) => Promise<{ ok: true; sql: string; tableCount: number; rowCount: number } | { ok: false; error: string }>
+  dbRestoreSqlContent?: (
+    database: string,
+    sqlContent: string,
+    sessionId?: string,
+  ) => Promise<{ ok: true; statementsRun: number } | { ok: false; error: string }>
   dbListDatabases: () => Promise<{ ok: true; databases: string[] } | { ok: false; error: string }>
   dbGetTables: (database: string) => Promise<{ ok: true; tables: { name: string; rows: number }[] } | { ok: false; error: string }>
   dbGetTableData: (
@@ -1040,6 +1144,85 @@ export interface ElectronAPI {
     | { ok: true; messages?: { offset: string; key: string; value: string }[]; count: number }
     | { ok: false; error: string }
   >
+  automationSftpTransfer?: (payload: {
+    host: string
+    port?: number
+    username: string
+    password?: string
+    privateKeyPath?: string
+    passphrase?: string
+    operation: 'upload' | 'download' | 'list' | 'delete' | 'mkdir'
+    localPath?: string
+    remotePath: string
+    timeoutMs?: number
+  }) => Promise<
+    | { ok: true; message: string; entries?: Array<{ name: string; type: string; size: number }> }
+    | { ok: false; error: string }
+  >
+  automationS3Op?: (payload: {
+    bucket: string
+    region: string
+    accessKeyId: string
+    secretAccessKey: string
+    sessionToken?: string
+    endpoint?: string
+    operation: 'list' | 'get' | 'put' | 'delete' | 'presign'
+    key: string
+    content?: string
+    localPath?: string
+    expiresInSec?: number
+  }) => Promise<
+    | { ok: true; message: string; content?: string; url?: string; keys?: string[] }
+    | { ok: false; error: string }
+  >
+  sftpGrep?: (
+    sessionId: string,
+    dirPath: string,
+    query: string,
+    opts?: { regex?: boolean; caseSensitive?: boolean; maxMatches?: number },
+  ) => Promise<
+    | { ok: true; matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }
+    | { ok: false; error: string }
+  >
+  sftpArchiveOp?: (
+    sessionId: string,
+    payload: { op: 'compress' | 'extract'; paths: string[]; destPath: string; format?: 'tar.gz' | 'zip' },
+  ) => Promise<{ ok: true; output: string } | { ok: false; error: string }>
+  sftpTailStart?: (
+    sessionId: string,
+    tailId: string,
+    remotePath: string,
+    initialLines?: number,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>
+  sftpTailStop?: (tailId: string) => Promise<{ ok: true }>
+  onSftpTailData?: (cb: (payload: { tailId: string; chunk: string }) => void) => () => void
+  onSftpTailEnd?: (cb: (payload: { tailId: string; reason?: string }) => void) => () => void
+  sftpDiskUsage?: (
+    sessionId: string,
+    dirPath: string,
+  ) => Promise<{ ok: true; entries: Array<{ name: string; path: string; bytes: number }>; totalBytes: number } | { ok: false; error: string }>
+  s3DiskUsage?: (
+    sessionId: string,
+    dirPath: string,
+  ) => Promise<{ ok: true; entries: Array<{ name: string; path: string; bytes: number }>; totalBytes: number } | { ok: false; error: string }>
+  sftpCreateSymlink?: (
+    sessionId: string,
+    targetPath: string,
+    linkPath: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>
+  s3PresignUrl?: (
+    sessionId: string,
+    remotePath: string,
+    expiresInSec?: number,
+  ) => Promise<{ ok: true; url: string; expiresInSec: number } | { ok: false; error: string }>
+  filesCrossCopy?: (payload: {
+    srcProtocol: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat'
+    srcSessionId: string
+    srcPath: string
+    dstProtocol: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat'
+    dstSessionId: string
+    dstPath: string
+  }) => Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 

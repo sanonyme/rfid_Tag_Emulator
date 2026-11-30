@@ -1,8 +1,9 @@
-import { AlertCircle, Pin, PinOff } from 'lucide-react'
+import { AlertCircle, Pin, PinOff, FolderOpen, Activity } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { nodeSupportsErrorPolicy, type AutomationStep } from '@/lib/automation-types'
 import type { NodeIoRecord } from '@/lib/automation-run-insights'
 import { JsonTree } from './JsonTree'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 import { cn } from '@/lib/utils'
 
 function formatMs(ms?: number): string {
@@ -124,8 +125,53 @@ export function NodeDataInspector({
       </div>
 
       <div className="space-y-1">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-          Output ({io ? Object.keys(io.output).length : 0})
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Output ({io ? Object.keys(io.output).length : 0})
+          </div>
+          {hasOutput && (() => {
+            const values = Object.values(outputEntries)
+            const pathMatch = values.find((v) => /^\/[^\s\n]{2,}$/.test(v.trim()))
+            const combinedText = values.join('\n')
+            const looksAnalyzable = combinedText.length > 20
+            return (
+              <div className="flex items-center gap-1">
+                {pathMatch && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      crossTabBridge.dispatch({
+                        kind: 'open-files-path',
+                        path: pathMatch.trim(),
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/15"
+                    title={`Open ${pathMatch.trim()} in Files tab`}
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    Files
+                  </button>
+                )}
+                {looksAnalyzable && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      crossTabBridge.dispatch({
+                        kind: 'open-log-analyzer',
+                        fileName: `${step.name || step.type}.log`,
+                        content: combinedText,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/15"
+                    title="Inspect this node's output in Log Analyzer"
+                  >
+                    <Activity className="h-3 w-3" />
+                    Logs
+                  </button>
+                )}
+              </div>
+            )
+          })()}
         </div>
         <JsonTree
           data={io?.output ?? {}}

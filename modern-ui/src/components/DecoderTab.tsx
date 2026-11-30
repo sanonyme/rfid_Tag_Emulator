@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toBlob, toPng } from 'html-to-image'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Textarea } from './ui/textarea'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import { Badge } from './ui/badge'
 import { Switch } from './ui/switch'
 import { EPCDecoder, uidToEpcSerial } from '../lib/decoder'
@@ -22,7 +21,22 @@ import {
   type TdtOutputLevel,
   type TdtSchemeInputs,
 } from '../lib/tdt'
-import { ArrowDown, ArrowUp, Copy, Check, Loader2, Sparkles, Download } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowLeft,
+  ArrowRight,
+  Copy,
+  Check,
+  Loader2,
+  Sparkles,
+  Download,
+  Eraser,
+  ClipboardPaste,
+  Binary,
+  AlertCircle,
+  CheckCircle2,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import {
@@ -34,7 +48,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select'
-import { sectionCard as SECTION_CARD } from '@/lib/ui-tokens'
 
 const PARTITION_TABLE = [
   { companyBits: 40, itemBits: 4 },
@@ -62,7 +75,6 @@ const BIT_SEGMENTS = [
   { label: 'Serial', bits: 38, color: 'bg-cyan-500/90 dark:bg-cyan-600/90', text: 'text-white' },
 ]
 
-// Pretty labels for the output levels (mirrors the upstream sanonyme/TDT demo)
 const OUTPUT_LABELS: Record<TdtOutputLevel, string> = {
   BINARY: 'Binary encoded TDS data',
   HEX: 'Hex encoded TDS data',
@@ -75,7 +87,6 @@ const OUTPUT_LABELS: Record<TdtOutputLevel, string> = {
   TEI: 'Text Element Identifier',
 }
 
-// Order in which we render the output rows
 const OUTPUT_ORDER: TdtOutputLevel[] = [
   'PURE_IDENTITY',
   'TAG_ENCODING',
@@ -88,24 +99,21 @@ const OUTPUT_ORDER: TdtOutputLevel[] = [
   'LEGACY',
 ]
 
-// Canonical examples taken from the upstream sanonyme/TDT demo —
-// each one is a known-valid input at a different level.
 const EXAMPLE_EPCS: Array<{ label: string; value: string }> = [
-  { label: 'SGTIN-96 (hex)', value: '3034257BF400B40000000123' },
-  { label: 'Hex (TDS 2.x)', value: 'F73095212341234538566CB0AFC4' },
+  { label: 'SGTIN-96', value: '3034257BF400B40000000123' },
+  { label: 'TDS 2.x Hex', value: 'F73095212341234538566CB0AFC4' },
   { label: 'AI JSON', value: '{"01":"09521234123453","21":"32a/b"}' },
   { label: 'Digital Link', value: 'https://id.gs1.org/01/09521234123453/21/32a%2Fb' },
-  { label: 'EPC Tag URI', value: 'urn:epc:tag:sgtin-198:0.9521234.012345.32a%2F' },
-  { label: 'EPC Pure URI', value: 'urn:epc:id:sgtin:9521234.012345.32a%2Fb' },
+  { label: 'Tag URI', value: 'urn:epc:tag:sgtin-198:0.9521234.012345.32a%2F' },
+  { label: 'Pure URI', value: 'urn:epc:id:sgtin:9521234.012345.32a%2Fb' },
   { label: 'Bare ID', value: 'gtin=09521234123453;serial=32a/b' },
 ]
 
-/** Identifier-level examples for TDT encode → HEX (not hex-in-hex). */
 const EXAMPLE_ENCODE: Array<{ label: string; value: string }> = [
   { label: 'AI JSON', value: '{"01":"09521234123453","21":"32a/b"}' },
   { label: 'Digital Link', value: 'https://id.gs1.org/01/09521234123453/21/32a%2Fb' },
-  { label: 'EPC Pure URI', value: 'urn:epc:id:sgtin:9521234.012345.32a%2Fb' },
-  { label: 'EPC Tag URI', value: 'urn:epc:tag:sgtin-198:0.9521234.012345.32a%2F' },
+  { label: 'Pure URI', value: 'urn:epc:id:sgtin:9521234.012345.32a%2Fb' },
+  { label: 'Tag URI', value: 'urn:epc:tag:sgtin-198:0.9521234.012345.32a%2F' },
   { label: 'Bare ID', value: 'gtin=09521234123453;serial=32a/b' },
 ]
 
@@ -132,19 +140,12 @@ function buildSgtinAiJson(
   return { input: JSON.stringify({ '01': gtin14, '21': serialVal }) }
 }
 
-/** Strips the tag-length / variant suffix from a TDT scheme name, e.g. "SGTIN-96" / "SGTIN+" → "SGTIN". */
 function schemeFamily(scheme: string): string {
   const trimmed = scheme.trim()
   if (!trimmed) return ''
   return trimmed.replace(/[-+].*$/, '').toUpperCase()
 }
 
-/**
- * Validates/derives a GS1 self-check-digit key (GTIN, SSCC, GLN, GSRN, …).
- * Accepts either the bare body (no check digit) or the body + check digit,
- * optionally prefixed with a fixed literal digit before the checksum is computed
- * (e.g. GRAI's leading "0").
- */
 function selfCheckDigits(
   raw: string,
   bodyLen: number,
@@ -171,7 +172,6 @@ interface QuickField {
   key: string
   label: string
   placeholder: string
-  /** When set, renders a live check-digit hint under the field (GTIN-style self-check keys). */
   checkDigit?: { bodyLen: number; fixedPrefix?: string }
   optional?: boolean
 }
@@ -185,7 +185,6 @@ interface QuickSchemeConfig {
   build: (values: Record<string, string>, ctx: { serialIsUid: boolean }) => { input?: string; error?: string }
 }
 
-/** Per-scheme-family quick-encode field sets, so the form fits whichever scheme is selected. */
 const QUICK_SCHEME_CONFIGS: Record<string, QuickSchemeConfig> = {
   SGTIN: {
     title: 'Quick SGTIN',
@@ -334,7 +333,6 @@ const QUICK_SCHEME_CONFIGS: Record<string, QuickSchemeConfig> = {
   },
 }
 
-/** Check-digit hint metadata for common TDT field names. */
 const TDT_CHECK_DIGIT: Record<string, { bodyLen: number; fixedPrefix?: string }> = {
   gtin: { bodyLen: 13 },
   sscc: { bodyLen: 17 },
@@ -343,7 +341,6 @@ const TDT_CHECK_DIGIT: Record<string, { bodyLen: number; fixedPrefix?: string }>
   gsrnp: { bodyLen: 17 },
 }
 
-/** Build a QuickSchemeConfig from live TDT artefact fields (covers every scheme). */
 function quickConfigFromTdt(meta: TdtSchemeInputs): QuickSchemeConfig {
   const fieldNames = new Set(meta.fields.map((f) => f.name))
   return {
@@ -378,7 +375,6 @@ function quickConfigFromTdt(meta: TdtSchemeInputs): QuickSchemeConfig {
       if (!Object.keys(vals).length) {
         return { error: 'Fill the quick fields below or paste an identifier above' }
       }
-      // TDS 2.3 ++ needs hostname in the bare identifier; AI JSON can't carry it.
       const preferBare = /\+{1,2}$/.test(meta.scheme) || fieldNames.has('hostname')
       if (!preferBare) {
         const ai = buildTdtAiJson(meta.aiSequence, meta.fields, vals)
@@ -411,8 +407,11 @@ function TdtSchemeSelect({
   const autoHint = detected[0]?.scheme
 
   return (
-    <Select value={value || SCHEME_AUTO} onValueChange={(v) => onValueChange(v === SCHEME_AUTO ? '' : v)}>
-      <SelectTrigger id={id} className="h-9 rounded-lg border-border/50 bg-background/80">
+    <Select
+      value={value || SCHEME_AUTO}
+      onValueChange={(v) => onValueChange(v === SCHEME_AUTO ? '' : v)}
+    >
+      <SelectTrigger id={id} className="h-8 rounded-lg border-border/60 bg-background text-xs shadow-none">
         <SelectValue placeholder="Scheme" />
       </SelectTrigger>
       <SelectContent>
@@ -427,7 +426,9 @@ function TdtSchemeSelect({
                 {d.scheme}
                 <span className="ml-2 text-xs text-muted-foreground">{d.level}</span>
                 {typeof d.detectedGCPLength === 'number' && d.detectedGCPLength > 0 && (
-                  <span className="ml-2 text-[10px] text-muted-foreground">GCP {d.detectedGCPLength}</span>
+                  <span className="ml-2 text-[10px] text-muted-foreground">
+                    GCP {d.detectedGCPLength}
+                  </span>
                 )}
               </SelectItem>
             ))}
@@ -448,6 +449,34 @@ function TdtSchemeSelect({
   )
 }
 
+function CopyButton({ text, compact = false }: { text?: string; compact?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  const onClick = () => {
+    if (!text) return
+    void navigator.clipboard.writeText(text)
+    setCopied(true)
+    toast.success('Copied to clipboard')
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+  return (
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      className={cn('shrink-0 rounded-md', compact ? 'h-6 w-6' : 'h-7 w-7')}
+      onClick={onClick}
+      disabled={!text}
+      title="Copy"
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-[hsl(var(--success))]" />
+      ) : (
+        <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+      )}
+    </Button>
+  )
+}
+
 function EpcBitVisualizer({
   decoded,
   epcHex,
@@ -459,16 +488,14 @@ function EpcBitVisualizer({
     itemReference?: string
     serial?: string
   }
-  /** Used in the downloaded filename (optional). */
   epcHex?: string
 }) {
-  /** Only this element is rasterized — not the toolbar below it. */
   const layoutCaptureRef = useRef<HTMLDivElement>(null)
   const [savingImage, setSavingImage] = useState(false)
   const [copyingImage, setCopyingImage] = useState(false)
 
   const partition = decoded.partition ?? 0
-  const rule = PARTITION_TABLE[partition] || PARTITION_TABLE[0]
+  const rule = PARTITION_TABLE[partition] || PARTITION_TABLE[0]!
 
   const segments = BIT_SEGMENTS.map((seg, i) => {
     let bits = seg.bits
@@ -507,7 +534,7 @@ function EpcBitVisualizer({
         return
       }
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      toast.success('Image copied — paste where you need it')
+      toast.success('Bit layout image copied')
     } catch {
       toast.error('Could not copy image')
     } finally {
@@ -520,12 +547,17 @@ function EpcBitVisualizer({
     if (!node) return
     setSavingImage(true)
     try {
-      const dataUrl = await toPng(node, { ...BIT_LAYOUT_IMAGE_OPTS, style: { transform: 'scale(1)' } })
+      const dataUrl = await toPng(node, {
+        ...BIT_LAYOUT_IMAGE_OPTS,
+        style: { transform: 'scale(1)' },
+      })
       const slug = (epcHex || '')
         .replace(/[^0-9A-Fa-f]/g, '')
         .slice(0, 24)
         .toLowerCase()
-      const name = slug ? `sgtin96-deconstruction-${slug}.png` : `sgtin96-deconstruction-${Date.now()}.png`
+      const name = slug
+        ? `sgtin96-deconstruction-${slug}.png`
+        : `sgtin96-deconstruction-${Date.now()}.png`
       const a = document.createElement('a')
       a.href = dataUrl
       a.download = name
@@ -541,91 +573,86 @@ function EpcBitVisualizer({
   const exportBusy = savingImage || copyingImage
 
   return (
-    <div className="mt-1 space-y-2">
+    <div className="space-y-2">
       <div
         ref={layoutCaptureRef}
-        className="space-y-3 rounded-xl border border-border/35 bg-muted/10 p-4 ring-1 ring-border/15"
+        className="space-y-2.5 rounded-xl border border-border/50 bg-background/80 p-3.5"
         data-export="sgtin96-bit-layout"
       >
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium text-muted-foreground">SGTIN-96 bit layout</p>
-          <Badge variant="outline" className="text-[10px] font-normal tabular-nums text-muted-foreground">
+          <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+            SGTIN-96 Bit Layout
+          </span>
+          <Badge variant="outline" className="h-5 rounded-full font-mono text-[10px] tabular-nums">
             96 bits
           </Badge>
         </div>
-        <div className="flex h-10 overflow-hidden rounded-lg ring-1 ring-border/35">
+        <div className="flex h-9 overflow-hidden rounded-lg ring-1 ring-border/40">
           {segments.map((seg, i) => (
             <div
               key={i}
               className={cn(
                 'relative flex items-center justify-center overflow-hidden transition-colors',
                 seg.color,
-                seg.bits < 8 && 'min-w-[2px]'
+                seg.bits < 8 && 'min-w-[2px]',
               )}
               style={{ width: `${(seg.bits / totalBits) * 100}%` }}
               title={`${seg.label}: ${seg.bits} bits — ${seg.value}`}
             >
               {seg.bits >= 8 && (
-                <span className={cn('truncate px-1 text-[10px] font-semibold drop-shadow-sm', seg.text)}>
+                <span className={cn('truncate px-1 text-[10px] font-semibold drop-shadow-xs', seg.text)}>
                   {seg.label}
                 </span>
               )}
             </div>
           ))}
         </div>
-        <div className="flex h-8 overflow-hidden rounded-lg border border-border/40 bg-background/70 ring-1 ring-border/15">
+        <div className="flex h-7 overflow-hidden rounded-lg border border-border/50 bg-muted/20">
           {segments.map((seg, i) => (
             <div
               key={i}
-              className="flex items-center justify-center overflow-hidden border-r border-border/30 last:border-0"
+              className="flex items-center justify-center overflow-hidden border-r border-border/35 last:border-0"
               style={{ width: `${(seg.bits / totalBits) * 100}%` }}
             >
-              <span className="truncate px-1 text-[10px] font-mono tabular-nums text-muted-foreground">
+              <span className="truncate px-1 font-mono text-[10px] tabular-nums text-foreground/85">
                 {seg.value}
               </span>
             </div>
           ))}
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
+        <div className="flex flex-wrap gap-x-3.5 gap-y-1.5 pt-0.5">
           {segments.map((seg, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <div className={cn('h-2.5 w-2.5 shrink-0 rounded-sm ring-1 ring-black/10 dark:ring-white/10', seg.color)} />
-              <span className="text-[11px] tabular-nums text-muted-foreground">
+            <div key={i} className="flex items-center gap-1.5">
+              <div className={cn('h-2 w-2 shrink-0 rounded-xs', seg.color)} />
+              <span className="text-[10.5px] tabular-nums text-muted-foreground">
                 {seg.label} ({seg.bits}b)
               </span>
             </div>
           ))}
         </div>
       </div>
-      <div className="flex flex-wrap justify-end gap-2">
+
+      <div className="flex flex-wrap justify-end gap-1.5">
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 gap-1.5 rounded-lg border-border/50 px-3 text-xs font-medium"
+          className="h-7 gap-1.5 rounded-lg px-2.5 text-[11px]"
           onClick={() => void copyLayoutImage()}
           disabled={exportBusy}
         >
-          {copyingImage ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Copy className="h-3.5 w-3.5" />
-          )}
-          Copy image
+          {copyingImage ? <Loader2 className="h-3 w-3 animate-spin" /> : <Copy className="h-3 w-3" />}
+          Copy Image
         </Button>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 gap-1.5 rounded-lg border-border/50 px-3 text-xs font-medium"
+          className="h-7 gap-1.5 rounded-lg px-2.5 text-[11px]"
           onClick={() => void saveDeconstructionImage()}
           disabled={exportBusy}
         >
-          {savingImage ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Download className="h-3.5 w-3.5" />
-          )}
+          {savingImage ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
           Save PNG
         </Button>
       </div>
@@ -633,46 +660,6 @@ function EpcBitVisualizer({
   )
 }
 
-function ResultRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5 rounded-lg border border-border/30 bg-background/50 px-3 py-2 sm:flex-row sm:items-center sm:gap-3">
-      <span className="w-32 shrink-0 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </span>
-      <span className="min-w-0 flex-1 text-sm">{children}</span>
-    </div>
-  )
-}
-
-function CopyButton({ text, size = 'icon' }: { text?: string; size?: 'icon' | 'sm' }) {
-  const [copied, setCopied] = useState(false)
-  const onClick = () => {
-    if (!text) return
-    navigator.clipboard.writeText(text)
-    setCopied(true)
-    toast.success('Copied to clipboard')
-    setTimeout(() => setCopied(false), 1500)
-  }
-  return (
-    <Button
-      type="button"
-      size={size}
-      variant="outline"
-      className={cn('shrink-0 rounded-lg border-border/50', size === 'icon' && 'h-8 w-8')}
-      onClick={onClick}
-      disabled={!text}
-      title="Copy"
-    >
-      {copied ? (
-        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-      ) : (
-        <Copy className="h-3.5 w-3.5" />
-      )}
-    </Button>
-  )
-}
-
-/** Live check-digit feedback for GS1 self-check keys (GTIN, SSCC, GLN, GSRN, GRAI, GDTI, …). */
 function CheckDigitHint({
   raw,
   bodyLen,
@@ -686,9 +673,9 @@ function CheckDigitHint({
   if (digits.length === bodyLen) {
     const check = EPCDecoder.calculateCheckDigit(fixedPrefix + digits)
     return (
-      <p className="m-0 text-[11px] leading-normal text-muted-foreground">
-        Calculated check digit{' '}
-        <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-primary ring-1 ring-primary/15">
+      <p className="text-[11px] text-muted-foreground">
+        Check digit:{' '}
+        <span className="rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary">
           {check}
         </span>
       </p>
@@ -701,43 +688,81 @@ function CheckDigitHint({
     const isValid = providedCheck === calcCheck
     return (
       <div
-        className={cn(
-          'flex items-center rounded-lg border px-2.5 py-1.5 text-[11px] leading-normal ring-1',
+        className="flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]"
+        style={
           isValid
-            ? 'border-emerald-500/30 bg-emerald-500/[0.06] text-emerald-800 ring-emerald-500/15 dark:text-emerald-300'
-            : 'border-destructive/40 bg-destructive/[0.06] text-destructive ring-destructive/10'
-        )}
+            ? {
+                borderColor: 'hsl(var(--success) / 0.35)',
+                backgroundColor: 'hsl(var(--success) / 0.1)',
+                color: 'hsl(var(--success))',
+              }
+            : {
+                borderColor: 'hsl(var(--destructive) / 0.4)',
+                backgroundColor: 'hsl(var(--destructive) / 0.08)',
+                color: 'hsl(var(--destructive))',
+              }
+        }
       >
-        <span className="m-0">
-          {isValid ? 'Check digit is valid.' : `Check digit mismatch (expected ${calcCheck}).`}
-        </span>
+        {isValid ? (
+          <CheckCircle2 className="h-3 w-3 shrink-0" />
+        ) : (
+          <AlertCircle className="h-3 w-3 shrink-0" />
+        )}
+        <span>{isValid ? 'Valid GS1 check digit' : `Check digit mismatch (expected ${calcCheck})`}</span>
       </div>
     )
   }
   return null
 }
 
-function OutputRow({ label, value }: { label: string; value?: string }) {
+function OutputRow({
+  label,
+  value,
+  onSendToEncoder,
+}: {
+  label: string
+  value?: string
+  onSendToEncoder?: (v: string) => void
+}) {
   if (!value) return null
   return (
-    <div className="space-y-1.5">
+    <div className="rounded-lg border border-border/45 bg-background/80 p-2.5 space-y-1">
       <div className="flex items-center justify-between gap-2">
-        <Label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
           {label}
-        </Label>
-        <CopyButton text={value} />
+        </span>
+        <div className="flex items-center gap-0.5">
+          {onSendToEncoder && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 gap-1 px-1.5 text-[10px] text-muted-foreground hover:text-primary"
+              onClick={() => onSendToEncoder(value)}
+              title="Load into Encoder"
+            >
+              Encode
+              <ArrowRight className="h-2.5 w-2.5" />
+            </Button>
+          )}
+          <CopyButton text={value} compact />
+        </div>
       </div>
-      <code className="block max-h-32 overflow-auto break-all rounded-lg border border-border/40 bg-background/80 p-2.5 font-mono text-[11px] leading-relaxed ring-1 ring-border/15 sm:text-xs">
+      <code className="block max-h-24 overflow-auto break-all font-mono text-[11px] leading-relaxed text-foreground">
         {value}
       </code>
     </div>
   )
 }
 
+type DecoderStudioView = 'split' | 'decode' | 'encode'
+
 export function DecoderTab() {
+  const [viewMode, setViewMode] = useState<DecoderStudioView>('split')
+
   // -------- Decode state --------
   const [epcInput, setEpcInput] = useState('')
-  const [forcedScheme, setForcedScheme] = useState<string>('') // empty = auto
+  const [forcedScheme, setForcedScheme] = useState<string>('')
   const [tdtResult, setTdtResult] = useState<TdtDecodeResult | null>(null)
   const [sgtinResult, setSgtinResult] = useState<{
     gtin?: string
@@ -770,8 +795,6 @@ export function DecoderTab() {
   const [serialIsUid, setSerialIsUid] = useState(false)
   const [encoding, setEncoding] = useState(false)
 
-  // Prefer handcrafted family forms when available; otherwise use live TDT field defs.
-  // For TDS 2.3 +/++ (e.g. CPI++), always use scheme-specific field defs — family forms are classic-only.
   const activeFamily = schemeFamily(encodeScheme) || 'SGTIN'
   const quickConfig = useMemo(() => {
     if (tdtSchemeInputs?.scheme && /\+{1,2}$/.test(tdtSchemeInputs.scheme)) {
@@ -787,13 +810,11 @@ export function DecoderTab() {
     setQuickValues((prev) => ({ ...prev, [key]: value }))
   }
 
-  // Pre-warm the TDT translator + artefacts when this tab mounts.
   useEffect(() => {
     prewarmTdt()
     void tdtListSchemes().then(setAllTdtSchemes).catch(() => {})
   }, [])
 
-  // Load TDT field definitions for the selected scheme (fallback for families without a handcrafted form).
   useEffect(() => {
     const scheme = encodeScheme || 'SGTIN-96'
     let cancelled = false
@@ -806,9 +827,9 @@ export function DecoderTab() {
           const next: Record<string, string> = {}
           const keys = /\+{1,2}$/.test(scheme)
             ? (meta?.fields.map((f) => f.name) ?? [])
-            : QUICK_SCHEME_CONFIGS[schemeFamily(scheme)]?.fields.map((f) => f.key)
-              ?? meta?.fields.map((f) => f.name)
-              ?? []
+            : QUICK_SCHEME_CONFIGS[schemeFamily(scheme)]?.fields.map((f) => f.key) ??
+              meta?.fields.map((f) => f.name) ??
+              []
           for (const key of keys) next[key] = prev[key] ?? ''
           return next
         })
@@ -842,42 +863,47 @@ export function DecoderTab() {
     void tdtAutodetect(raw).then(setEncodeDetected)
   }, [encodeInput])
 
-  const handleDecode = async (overrides?: { scheme?: string }) => {
-    const raw = epcInput.trim()
-    if (!raw) {
-      setTdtResult(null)
-      setSgtinResult(null)
-      setDecodeError(null)
-      return
-    }
-
-    setDecoding(true)
-    setDecodeError(null)
-    try {
-      const cleanHex = raw.replace(/[^0-9A-Fa-f]/g, '')
-
-      // Run SGTIN-96 fast path (used for the bit visualizer when applicable).
-      const sgtin = cleanHex.length === 24 ? EPCDecoder.decodeSgtin96(cleanHex) : { error: 'Not 24 hex chars' }
-      setSgtinResult(sgtin.error ? null : sgtin)
-
-      // Always run TDT translation (handles all schemes including SGTIN-96).
-      const r = await tdtDecode(raw, { scheme: overrides?.scheme || forcedScheme || undefined })
-      if (!r.ok) {
+  const handleDecode = useCallback(
+    async (overrides?: { raw?: string; scheme?: string; silent?: boolean }) => {
+      const raw = (overrides?.raw ?? epcInput).trim()
+      if (!raw) {
         setTdtResult(null)
-        setDecodeError(r.error)
-        toast.error(r.error)
+        setSgtinResult(null)
+        setDecodeError(null)
         return
       }
-      setTdtResult(r.result)
-      toast.success(`Decoded as ${r.result.scheme}`)
-    } catch (e) {
-      const msg = (e as Error).message || 'Decoding failed'
-      setDecodeError(msg)
-      toast.error(msg)
-    } finally {
-      setDecoding(false)
-    }
-  }
+
+      setDecoding(true)
+      setDecodeError(null)
+      try {
+        const cleanHex = raw.replace(/[^0-9A-Fa-f]/g, '')
+        const sgtin =
+          cleanHex.length === 24 ? EPCDecoder.decodeSgtin96(cleanHex) : { error: 'Not 24 hex chars' }
+        setSgtinResult(sgtin.error ? null : sgtin)
+
+        const schemeToUse =
+          overrides && 'scheme' in overrides
+            ? overrides.scheme || undefined
+            : forcedScheme || undefined
+        const r = await tdtDecode(raw, { scheme: schemeToUse })
+        if (!r.ok) {
+          setTdtResult(null)
+          setDecodeError(r.error)
+          if (!overrides?.silent) toast.error(r.error)
+          return
+        }
+        setTdtResult(r.result)
+        if (!overrides?.silent) toast.success(`Decoded as ${r.result.scheme}`)
+      } catch (e) {
+        const msg = (e as Error).message || 'Decoding failed'
+        setDecodeError(msg)
+        if (!overrides?.silent) toast.error(msg)
+      } finally {
+        setDecoding(false)
+      }
+    },
+    [epcInput, forcedScheme],
+  )
 
   useEffect(() => {
     const onClipboard = (ev: Event) => {
@@ -888,36 +914,26 @@ export function DecoderTab() {
         return
       }
       setEpcInput(text)
-      window.setTimeout(() => {
-        void (async () => {
-          setDecoding(true)
-          setDecodeError(null)
-          try {
-            const cleanHex = text.replace(/[^0-9A-Fa-f]/g, '')
-            const sgtin = cleanHex.length === 24 ? EPCDecoder.decodeSgtin96(cleanHex) : { error: 'Not 24 hex chars' }
-            setSgtinResult(sgtin.error ? null : sgtin)
-            const r = await tdtDecode(text, { scheme: forcedScheme || undefined })
-            if (!r.ok) {
-              setTdtResult(null)
-              setDecodeError(r.error)
-              toast.error(r.error)
-              return
-            }
-            setTdtResult(r.result)
-            toast.success(`Decoded as ${r.result.scheme}`)
-          } catch (e) {
-            const msg = (e as Error).message || 'Decoding failed'
-            setDecodeError(msg)
-            toast.error(msg)
-          } finally {
-            setDecoding(false)
-          }
-        })()
-      }, 50)
+      void handleDecode({ raw: text })
     }
     window.addEventListener('zeus:decode-clipboard', onClipboard)
     return () => window.removeEventListener('zeus:decode-clipboard', onClipboard)
-  }, [forcedScheme])
+  }, [handleDecode])
+
+  const handlePasteDecode = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (!text) {
+        toast.error('Clipboard is empty')
+        return
+      }
+      setEpcInput(text)
+      if (viewMode === 'encode') setViewMode('split')
+      await handleDecode({ raw: text })
+    } catch {
+      toast.error('Could not read clipboard')
+    }
+  }
 
   const handleSchemeChange = (scheme: string) => {
     setForcedScheme(scheme)
@@ -951,7 +967,9 @@ export function DecoderTab() {
       const r = await tdtEncode(raw, 'HEX', {
         scheme: encodeScheme || undefined,
         filter: parseInt(filterValue, 10) || 0,
-        ...(fromQuickPanel && quickConfig!.usesCompanyPrefixLength ? { gcpLength: parseInt(companyPrefixLen, 10) || 6 } : {}),
+        ...(fromQuickPanel && quickConfig!.usesCompanyPrefixLength
+          ? { gcpLength: parseInt(companyPrefixLen, 10) || 6 }
+          : {}),
       })
       if (!r.ok) {
         setEncodedResult({ error: r.error })
@@ -968,13 +986,16 @@ export function DecoderTab() {
     }
   }
 
-  const handleClear = () => {
+  const clearDecoder = () => {
     setEpcInput('')
     setForcedScheme('')
     setTdtResult(null)
     setSgtinResult(null)
     setDecodeError(null)
     setDecodeDetected([])
+  }
+
+  const clearEncoder = () => {
     setEncodeInput('')
     setEncodeScheme('')
     setEncodeDetected([])
@@ -985,453 +1006,727 @@ export function DecoderTab() {
     setSerialIsUid(false)
   }
 
-  // Decide if we should render the SGTIN-96 bit visualizer
+  const handleClearAll = () => {
+    clearDecoder()
+    clearEncoder()
+  }
+
   const showSgtinViz = !!sgtinResult && tdtResult?.scheme === 'SGTIN-96'
 
   return (
-    <div className="stagger-children flex min-h-full flex-col gap-5">
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 md:grid-cols-2">
-        {/* ----------------- Decoder Section ----------------- */}
-        <Card className={cn('flex h-full flex-col', SECTION_CARD)} data-tour="tour-decoder-decode">
-          <CardHeader className="px-5 pb-3 pt-5">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 ring-1 ring-sky-500/20 dark:text-sky-400">
-                <ArrowDown className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle className="text-base font-semibold tracking-tight">EPC decoder</CardTitle>
-                  <Badge variant="secondary" className="font-normal text-muted-foreground">
-                    GS1 TDT
-                  </Badge>
-                  {tdtResult?.scheme && (
-                    <Badge variant="outline" className="font-mono text-[10px] font-normal">
-                      {tdtResult.scheme}
-                    </Badge>
-                  )}
-                </div>
-                <CardDescription className="text-xs leading-relaxed">
-                  Hex / binary / URN / Digital Link → all GS1 TDT representations
-                </CardDescription>
-              </div>
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
+      {/* ── Unified Studio Header Bar ── */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/80 px-3 py-1.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+            <Binary className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-sm font-semibold leading-tight">GS1 TDT Studio</h2>
+              <Badge variant="secondary" className="h-5 rounded-full font-mono text-[10px]">
+                {allTdtSchemes.length > 0 ? `${allTdtSchemes.length} schemes` : 'TDS 1.x / 2.x'}
+              </Badge>
             </div>
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col gap-5 px-5 pb-5 pt-0">
-            <div className="space-y-2">
-              <Label htmlFor="decoder-epc" className="text-sm font-medium">
-                EPC input
-              </Label>
-              <Textarea
-                id="decoder-epc"
-                placeholder="e.g. 3034257BF400B40000000123 — or urn:epc:tag:sgtin-96:... — or https://id.gs1.org/01/..."
-                value={epcInput}
-                onChange={(e) => setEpcInput(e.target.value)}
-                className="min-h-[5.5rem] resize-y rounded-lg border-border/50 bg-background/80 font-mono text-sm"
-                rows={3}
-              />
+          </div>
+        </div>
 
-              {/* Quick examples */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  <Sparkles className="mr-1 inline h-3 w-3" /> examples
-                </span>
-                {EXAMPLE_EPCS.map((ex) => (
-                  <button
-                    key={ex.value}
-                    type="button"
-                    onClick={() => setEpcInput(ex.value)}
-                    className="rounded-md border border-border/40 bg-muted/30 px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    {ex.label}
-                  </button>
-                ))}
-              </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-lg border border-border/60 bg-background/80 p-0.5 text-[11px]">
+            {(
+              [
+                { id: 'split', label: 'Split' },
+                { id: 'decode', label: 'Decode' },
+                { id: 'encode', label: 'Encode' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setViewMode(opt.id)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  viewMode === opt.id
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
-              <div className="flex gap-2">
-                <Button
-                  onClick={() => handleDecode()}
-                  className="h-10 min-w-0 flex-1 rounded-lg font-medium"
-                  disabled={decoding}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+            onClick={() => void handlePasteDecode()}
+            disabled={decoding}
+            title="Paste from clipboard and decode immediately"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Paste &amp; Decode</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
+            onClick={handleClearAll}
+            disabled={decoding || encoding}
+          >
+            <Eraser className="h-3.5 w-3.5" />
+            Clear
+          </Button>
+        </div>
+      </div>
+
+      {/* ── Main 2-Pane Studio Container ── */}
+      <div
+        className={cn(
+          'grid min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/60 bg-card/50 shadow-sm divide-y lg:divide-y-0 divide-border/60',
+          viewMode === 'split'
+            ? 'grid-cols-1 lg:grid-cols-2 lg:divide-x'
+            : 'grid-cols-1',
+        )}
+      >
+        {/* ══════════════════════════════════════════════════════════════════
+            DECODER PANE
+           ══════════════════════════════════════════════════════════════════ */}
+        {viewMode !== 'encode' && (
+          <section
+            data-tour="tour-decoder-decode"
+            className="flex min-h-0 flex-col overflow-hidden bg-card/75"
+          >
+            {/* Pane Header */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                  style={{
+                    backgroundColor: 'hsl(var(--info) / 0.14)',
+                    color: 'hsl(var(--info))',
+                  }}
                 >
-                  {decoding ? (
-                    <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Decoding…
-                    </>
-                  ) : (
-                    'Decode'
-                  )}
-                </Button>
+                  <ArrowDown className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="truncate text-sm font-semibold leading-tight">EPC Decoder</h3>
+                    {tdtResult?.scheme && (
+                      <Badge variant="outline" className="h-5 rounded-full font-mono text-[10px]">
+                        {tdtResult.scheme}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    Hex / binary / URN / Digital Link → all TDT representations
+                  </p>
+                </div>
+              </div>
+              {epcInput && (
                 <Button
                   type="button"
-                  variant="outline"
-                  className="h-10 shrink-0 rounded-lg px-4"
-                  onClick={handleClear}
-                  disabled={decoding || encoding}
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                  onClick={clearDecoder}
+                  title="Clear decoder"
                 >
-                  Clear
+                  <Eraser className="h-3.5 w-3.5" />
                 </Button>
-              </div>
+              )}
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="decode-scheme" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                Scheme
-              </Label>
-              <TdtSchemeSelect
-                id="decode-scheme"
-                value={forcedScheme}
-                onValueChange={handleSchemeChange}
-                detected={decodeDetected}
-                allSchemes={allTdtSchemes}
-              />
-            </div>
-
-            {/* Error */}
-            {decodeError && !tdtResult && (
-              <div className="rounded-xl border border-destructive/40 bg-destructive/[0.06] p-4 ring-1 ring-destructive/10">
-                <p className="text-sm font-medium text-destructive">{decodeError}</p>
-              </div>
-            )}
-
-            {/* Result */}
-            {tdtResult && (
-              <div className="space-y-4">
-                {/* Summary header */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="text-[11px] font-normal">
-                    Parsed
-                  </Badge>
-                  <span className="text-[11px] text-muted-foreground">
-                    {tdtResult.scheme}
-                    {typeof tdtResult.detectedGCPLength === 'number' && tdtResult.detectedGCPLength > 0 && (
-                      <> · GCP {tdtResult.detectedGCPLength}</>
-                    )}
-                  </span>
+            {/* Scrollable Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+              {/* Input Card */}
+              <div className="space-y-2.5 rounded-xl border border-border/50 bg-muted/15 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="decoder-epc" className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    EPC / Identifier Input
+                  </Label>
+                  {decodeDetected[0]?.scheme && (
+                    <span className="font-mono text-[10px] text-primary">
+                      Detected: {decodeDetected[0].scheme}
+                    </span>
+                  )}
                 </div>
 
-                {/* SGTIN-96 friendly fields when available */}
-                {showSgtinViz && sgtinResult && (
-                  <div className="space-y-2 rounded-xl border border-border/35 bg-muted/15 p-4 ring-1 ring-border/15">
-                    <ResultRow label="GTIN-14">
-                      <span className="font-mono text-sm font-medium tabular-nums">{sgtinResult.gtin}</span>
-                    </ResultRow>
-                    <ResultRow label="Check digit">
-                      <span className="font-mono text-sm font-semibold tabular-nums text-primary">
-                        {sgtinResult.gtin?.slice(-1)}
-                      </span>
-                    </ResultRow>
-                    <ResultRow label="Serial">
-                      <span className="break-all font-mono text-sm font-medium">{sgtinResult.serial}</span>
-                    </ResultRow>
-                    <ResultRow label="Filter">{sgtinResult.filter}</ResultRow>
-                    <ResultRow label="Partition">{sgtinResult.partition}</ResultRow>
-                    <ResultRow label="Company">
-                      <span className="font-mono text-sm">{sgtinResult.companyPrefix}</span>
-                    </ResultRow>
-                    <ResultRow label="Item ref">
-                      <span className="font-mono text-sm">{sgtinResult.itemReference}</span>
-                    </ResultRow>
-                  </div>
-                )}
+                <Textarea
+                  id="decoder-epc"
+                  placeholder="3034257BF400B40000000123  or  urn:epc:tag:sgtin-96:...  or  https://id.gs1.org/01/..."
+                  value={epcInput}
+                  onChange={(e) => setEpcInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleDecode()
+                    }
+                  }}
+                  className="min-h-[78px] resize-y rounded-lg border-border/60 bg-background font-mono text-xs leading-relaxed"
+                  rows={3}
+                  spellCheck={false}
+                />
 
-                {/* GS1 AI breakdown */}
-                {tdtResult.ais.length > 0 && (
-                  <div className="space-y-2 rounded-xl border border-border/35 bg-muted/15 p-4 ring-1 ring-border/15">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                        GS1 application identifiers
-                      </Label>
-                      <Badge variant="outline" className="text-[10px] font-normal tabular-nums text-muted-foreground">
-                        {tdtResult.ais.length} AIs
+                {/* Click-to-decode quick examples */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="mr-0.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <Sparkles className="h-3 w-3" />
+                  </span>
+                  {EXAMPLE_EPCS.map((ex) => (
+                    <button
+                      key={ex.value}
+                      type="button"
+                      onClick={() => {
+                        setEpcInput(ex.value)
+                        void handleDecode({ raw: ex.value, scheme: '' })
+                        setForcedScheme('')
+                      }}
+                      className="rounded-md border border-border/55 bg-background/80 px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors"
+                    >
+                      {ex.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Scheme + Decode Action Row */}
+                <div className="flex items-center gap-2 pt-0.5">
+                  <div className="min-w-0 flex-1">
+                    <TdtSchemeSelect
+                      id="decode-scheme"
+                      value={forcedScheme}
+                      onValueChange={handleSchemeChange}
+                      detected={decodeDetected}
+                      allSchemes={allTdtSchemes}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleDecode()}
+                    className="h-8 shrink-0 gap-1.5 rounded-lg px-4 text-xs font-semibold"
+                    disabled={decoding || !epcInput.trim()}
+                  >
+                    {decoding ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Decoding…
+                      </>
+                    ) : (
+                      'Decode'
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              {/* Error Banner */}
+              {decodeError && !tdtResult && (
+                <div className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/[0.07] p-3 text-xs text-destructive">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p className="leading-relaxed font-medium">{decodeError}</p>
+                </div>
+              )}
+
+              {/* Empty Prompt */}
+              {!tdtResult && !decodeError && (
+                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/60 bg-background/40 px-4 py-10 text-center">
+                  <Binary className="h-7 w-7 text-muted-foreground/45" />
+                  <p className="text-xs font-medium text-foreground">
+                    Paste any EPC hex, binary, URN, or GS1 Digital Link
+                  </p>
+                  <p className="max-w-xs text-[11px] text-muted-foreground">
+                    Or tap one of the example chips above to inspect its full TDT breakdown and bit layout.
+                  </p>
+                </div>
+              )}
+
+              {/* Decoded Results */}
+              {tdtResult && (
+                <div className="space-y-3.5">
+                  {/* Status Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant="outline"
+                        className="h-5 gap-1 rounded-full px-2 text-[10.5px]"
+                        style={{
+                          borderColor: 'hsl(var(--success) / 0.4)',
+                          backgroundColor: 'hsl(var(--success) / 0.1)',
+                          color: 'hsl(var(--success))',
+                        }}
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        {tdtResult.scheme}
                       </Badge>
+                      {typeof tdtResult.detectedGCPLength === 'number' &&
+                        tdtResult.detectedGCPLength > 0 && (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            GCP {tdtResult.detectedGCPLength}
+                          </span>
+                        )}
                     </div>
-                    <div className="space-y-1.5">
-                      {tdtResult.ais.map((ai) => (
-                        <div
-                          key={ai.ai}
-                          className="flex flex-col gap-0.5 rounded-lg border border-border/30 bg-background/60 px-3 py-2 sm:flex-row sm:items-center sm:gap-3"
-                        >
-                          <div className="flex w-32 shrink-0 items-center gap-2">
-                            <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-primary ring-1 ring-primary/15">
-                              {ai.ai}
+                  </div>
+
+                  {/* SGTIN-96 Bit Visualizer + Compact KPI Grid */}
+                  {showSgtinViz && sgtinResult && (
+                    <div className="space-y-3 rounded-xl border border-border/50 bg-muted/15 p-3">
+                      <EpcBitVisualizer
+                        decoded={sgtinResult}
+                        epcHex={epcInput.replace(/[^0-9A-Fa-f]/g, '')}
+                      />
+
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        <div className="col-span-2 rounded-lg border border-border/45 bg-background/80 px-2.5 py-2 sm:col-span-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              GTIN-14 (Check {sgtinResult.gtin?.slice(-1)})
                             </span>
-                            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                              {ai.label}
-                            </span>
+                            <CopyButton text={sgtinResult.gtin} compact />
                           </div>
-                          <span className="min-w-0 flex-1 break-all font-mono text-xs sm:text-sm">{ai.value}</span>
-                          <CopyButton text={ai.value} />
+                          <p className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                            {sgtinResult.gtin}
+                          </p>
+                        </div>
+
+                        <div className="rounded-lg border border-border/45 bg-background/80 px-2.5 py-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Serial
+                            </span>
+                            <CopyButton text={sgtinResult.serial} compact />
+                          </div>
+                          <p className="truncate font-mono text-xs font-semibold text-primary">
+                            {sgtinResult.serial}
+                          </p>
+                        </div>
+
+                        <div className="rounded-lg border border-border/45 bg-background/80 px-2.5 py-1.5">
+                          <span className="block text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Company Prefix
+                          </span>
+                          <span className="font-mono text-xs text-foreground">
+                            {sgtinResult.companyPrefix}
+                          </span>
+                        </div>
+
+                        <div className="rounded-lg border border-border/45 bg-background/80 px-2.5 py-1.5">
+                          <span className="block text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Item Ref
+                          </span>
+                          <span className="font-mono text-xs text-foreground">
+                            {sgtinResult.itemReference}
+                          </span>
+                        </div>
+
+                        <div className="rounded-lg border border-border/45 bg-background/80 px-2.5 py-1.5">
+                          <span className="block text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Filter / Part
+                          </span>
+                          <span className="font-mono text-xs text-foreground">
+                            F{sgtinResult.filter} · P{sgtinResult.partition}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* GS1 Application Identifiers */}
+                  {tdtResult.ais.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-border/50 bg-muted/15 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          GS1 Application Identifiers
+                        </span>
+                        <Badge variant="outline" className="h-5 rounded-full font-mono text-[10px]">
+                          {tdtResult.ais.length} AIs
+                        </Badge>
+                      </div>
+                      <div className="space-y-1.5">
+                        {tdtResult.ais.map((ai) => (
+                          <div
+                            key={ai.ai}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border/45 bg-background/80 px-2.5 py-1.5"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="shrink-0 rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                                ({ai.ai})
+                              </span>
+                              <span className="hidden sm:inline shrink-0 text-[10.5px] text-muted-foreground">
+                                {ai.label}
+                              </span>
+                              <span className="truncate font-mono text-xs font-medium text-foreground">
+                                {ai.value}
+                              </span>
+                            </div>
+                            <CopyButton text={ai.value} compact />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* All TDT Output Levels */}
+                  <div className="space-y-2 rounded-xl border border-border/50 bg-muted/15 p-3">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      All Representations
+                    </span>
+                    <div className="grid grid-cols-1 gap-2">
+                      {OUTPUT_ORDER.map((level) => {
+                        const isIdentifierLevel =
+                          level === 'PURE_IDENTITY' ||
+                          level === 'TAG_ENCODING' ||
+                          level === 'GS1_DIGITAL_LINK' ||
+                          level === 'GS1_AI_JSON' ||
+                          level === 'BARE_IDENTIFIER'
+                        return (
+                          <OutputRow
+                            key={level}
+                            label={OUTPUT_LABELS[level]}
+                            value={tdtResult.outputs[level]}
+                            onSendToEncoder={
+                              isIdentifierLevel
+                                ? (val) => {
+                                    setEncodeInput(val)
+                                    if (viewMode === 'decode') setViewMode('split')
+                                    toast.success('Loaded into Encoder')
+                                  }
+                                : undefined
+                            }
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ══════════════════════════════════════════════════════════════════
+            ENCODER PANE
+           ══════════════════════════════════════════════════════════════════ */}
+        {viewMode !== 'decode' && (
+          <section
+            data-tour="tour-decoder-encode"
+            className="flex min-h-0 flex-col overflow-hidden bg-background/50"
+          >
+            {/* Pane Header */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-card/65 px-4 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+                  <ArrowUp className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="truncate text-sm font-semibold leading-tight">EPC Encoder</h3>
+                    <Badge variant="outline" className="h-5 rounded-full font-mono text-[10px]">
+                      TDT → HEX
+                    </Badge>
+                  </div>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    Identifier or quick fields → hex EPC across all GS1 schemes
+                  </p>
+                </div>
+              </div>
+              {(encodeInput || encodedResult || Object.values(quickValues).some(Boolean)) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                  onClick={clearEncoder}
+                  title="Clear encoder"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+              {/* Generated HEX Result Card (prominent at top when ready) */}
+              {encodedResult && (
+                <div
+                  className={cn(
+                    'rounded-xl border p-3.5 space-y-2',
+                    encodedResult.error
+                      ? 'border-destructive/40 bg-destructive/[0.07]'
+                      : 'border-primary/35 bg-primary/[0.06]',
+                  )}
+                >
+                  {encodedResult.error ? (
+                    <div className="flex items-start gap-2 text-xs text-destructive">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <p className="font-medium leading-relaxed">{encodedResult.error}</p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10.5px] font-semibold uppercase tracking-wider text-primary">
+                            Generated EPC (HEX)
+                          </span>
+                          {encodedResult.scheme && (
+                            <Badge variant="outline" className="h-5 rounded-full font-mono text-[10px]">
+                              {encodedResult.scheme}
+                            </Badge>
+                          )}
+                          {encodedResult.value && (
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {encodedResult.value.length * 4}-bit · {encodedResult.value.length} hex
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <CopyButton text={encodedResult.value} compact />
+                          {encodedResult.value && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 gap-1 rounded-md px-2 text-[10.5px]"
+                              onClick={() => {
+                                const hex = encodedResult.value!
+                                setEpcInput(hex)
+                                setForcedScheme('')
+                                if (viewMode === 'encode') setViewMode('split')
+                                void handleDecode({ raw: hex, scheme: '' })
+                              }}
+                            >
+                              <ArrowLeft className="h-3 w-3" />
+                              Decode
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <code className="block break-all rounded-lg border border-border/50 bg-background/90 px-3 py-2 font-mono text-xs font-semibold tracking-wide text-foreground sm:text-sm">
+                        {encodedResult.value}
+                      </code>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Direct Identifier Input */}
+              <div className="space-y-2.5 rounded-xl border border-border/50 bg-muted/15 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="encoder-input" className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Identifier Input
+                  </Label>
+                  {encodeDetected[0]?.scheme && (
+                    <span className="font-mono text-[10px] text-primary">
+                      Detected: {encodeDetected[0].scheme}
+                    </span>
+                  )}
+                </div>
+
+                <Textarea
+                  id="encoder-input"
+                  placeholder='{"01":"09521234123453","21":"123"}  or  Digital Link / EPC URI / Bare ID'
+                  value={encodeInput}
+                  onChange={(e) => setEncodeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleEncode()
+                    }
+                  }}
+                  className="min-h-[68px] resize-y rounded-lg border-border/60 bg-background font-mono text-xs leading-relaxed"
+                  rows={2}
+                  spellCheck={false}
+                />
+
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="mr-0.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <Sparkles className="h-3 w-3" />
+                  </span>
+                  {(tdtSchemeInputs?.examples?.length ? tdtSchemeInputs.examples : EXAMPLE_ENCODE).map((ex) => (
+                    <button
+                      key={`${ex.label}-${ex.value}`}
+                      type="button"
+                      onClick={() => setEncodeInput(ex.value)}
+                      className="rounded-md border border-border/55 bg-background/80 px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors"
+                    >
+                      {ex.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="encode-scheme" className="text-[11px] font-medium text-muted-foreground">
+                    Target Scheme
+                  </Label>
+                  <TdtSchemeSelect
+                    id="encode-scheme"
+                    value={encodeScheme}
+                    onValueChange={setEncodeScheme}
+                    detected={encodeDetected}
+                    allSchemes={allTdtSchemes}
+                  />
+                </div>
+              </div>
+
+              {/* Quick Scheme Builder */}
+              <div className="space-y-3 rounded-xl border border-border/50 bg-muted/15 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {quickConfig ? `Or ${quickConfig.title}` : 'Quick Fields'}
+                  </span>
+                  <Badge variant="outline" className="h-5 rounded-full font-mono text-[10px]">
+                    {tdtSchemeInputs?.scheme || encodeScheme || activeFamily}
+                  </Badge>
+                </div>
+
+                {quickConfig ? (
+                  <div className="space-y-3">
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {quickConfig.fields.map((field) => (
+                        <div
+                          key={field.key}
+                          className={cn(
+                            'space-y-1.5',
+                            quickConfig.fields.length === 1 && 'sm:col-span-2',
+                          )}
+                        >
+                          <Label htmlFor={`quick-${field.key}`} className="text-xs font-medium">
+                            {field.label}
+                          </Label>
+                          <Input
+                            id={`quick-${field.key}`}
+                            placeholder={
+                              field.key === 'serial' && quickConfig.usesUidToggle && serialIsUid
+                                ? 'e.g. E0167801034E89FC'
+                                : field.placeholder
+                            }
+                            value={quickValues[field.key] || ''}
+                            onChange={(e) => setQuickValue(field.key, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                void handleEncode()
+                              }
+                            }}
+                            className="h-8 rounded-lg border-border/60 bg-background font-mono text-xs"
+                          />
+                          {field.checkDigit && (
+                            <CheckDigitHint
+                              raw={quickValues[field.key] || ''}
+                              bodyLen={field.checkDigit.bodyLen}
+                              fixedPrefix={field.checkDigit.fixedPrefix}
+                            />
+                          )}
                         </div>
                       ))}
                     </div>
-                  </div>
-                )}
 
-                {/* All output levels */}
-                <div className="space-y-3 rounded-xl border border-border/35 bg-muted/10 p-4 ring-1 ring-border/15">
-                  <Label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    All representations
-                  </Label>
-                  <div className="grid grid-cols-1 gap-3">
-                    {OUTPUT_ORDER.map((level) => (
-                      <OutputRow key={level} label={OUTPUT_LABELS[level]} value={tdtResult.outputs[level]} />
-                    ))}
-                  </div>
-                </div>
-
-                {/* SGTIN-96 visualizer */}
-                {showSgtinViz && sgtinResult && (
-                  <EpcBitVisualizer
-                    decoded={sgtinResult}
-                    epcHex={epcInput.replace(/[^0-9A-Fa-f]/g, '')}
-                  />
-                )}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* ----------------- Encoder Section ----------------- */}
-        <Card className={cn('flex h-full flex-col', SECTION_CARD)} data-tour="tour-decoder-encode">
-          <CardHeader className="px-5 pb-3 pt-5">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-700 ring-1 ring-amber-500/25 dark:text-amber-400">
-                <ArrowUp className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle className="text-base font-semibold tracking-tight">EPC encoder</CardTitle>
-                  <Badge variant="secondary" className="font-normal text-muted-foreground">
-                    TDT → HEX
-                  </Badge>
-                </div>
-                <CardDescription className="text-xs leading-relaxed">
-                  AI JSON, Digital Link, URI, or bare ID → hex EPC (all TDT schemes)
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col gap-5 px-5 pb-5 pt-0">
-            <div className="space-y-2">
-              <Label htmlFor="encoder-input" className="text-sm font-medium">
-                Identifier input
-              </Label>
-              <Textarea
-                id="encoder-input"
-                placeholder='e.g. {"01":"09521234123453","21":"123"} or Digital Link / EPC URI'
-                value={encodeInput}
-                onChange={(e) => setEncodeInput(e.target.value)}
-                className="min-h-[4.5rem] resize-y rounded-lg border-border/50 bg-background/80 font-mono text-sm"
-                rows={2}
-              />
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  <Sparkles className="mr-1 inline h-3 w-3" /> examples
-                  {tdtSchemeInputs?.scheme ? ` · ${tdtSchemeInputs.scheme}` : ''}
-                </span>
-                {(tdtSchemeInputs?.examples?.length ? tdtSchemeInputs.examples : EXAMPLE_ENCODE).map((ex) => (
-                  <button
-                    key={`${ex.label}-${ex.value}`}
-                    type="button"
-                    onClick={() => setEncodeInput(ex.value)}
-                    className="rounded-md border border-border/40 bg-muted/30 px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    {ex.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="encode-scheme" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                Scheme
-              </Label>
-              <TdtSchemeSelect
-                id="encode-scheme"
-                value={encodeScheme}
-                onValueChange={setEncodeScheme}
-                detected={encodeDetected}
-                allSchemes={allTdtSchemes}
-              />
-            </div>
-
-            <div className="space-y-3 rounded-lg border border-border/35 bg-muted/15 px-3 py-3 ring-1 ring-border/15">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                  {quickConfig ? `Or ${quickConfig.title.toLowerCase()}` : 'Quick fields'}
-                </p>
-                <Badge variant="outline" className="font-mono text-[10px] font-normal text-muted-foreground">
-                  {tdtSchemeInputs?.scheme || encodeScheme || activeFamily}
-                </Badge>
-              </div>
-
-              {quickConfig ? (
-                <>
-                  {quickConfig.fields.map((field) => (
-                    <div key={field.key} className="space-y-2">
-                      <Label htmlFor={`quick-${field.key}`} className="text-sm font-medium">
-                        {field.label}
-                      </Label>
-                      <Input
-                        id={`quick-${field.key}`}
-                        placeholder={
-                          field.key === 'serial' && quickConfig.usesUidToggle && serialIsUid
-                            ? 'e.g. E0167801034E89FC'
-                            : field.placeholder
-                        }
-                        value={quickValues[field.key] || ''}
-                        onChange={(e) => setQuickValue(field.key, e.target.value)}
-                        className="h-10 rounded-lg border-border/50 bg-background/80 font-mono text-sm"
-                      />
-                      {field.checkDigit && (
-                        <CheckDigitHint
-                          raw={quickValues[field.key] || ''}
-                          bodyLen={field.checkDigit.bodyLen}
-                          fixedPrefix={field.checkDigit.fixedPrefix}
+                    {quickConfig.usesUidToggle && (
+                      <label className="flex items-center justify-between gap-2 rounded-lg border border-border/45 bg-background/80 px-2.5 py-2 cursor-pointer">
+                        <div className="min-w-0">
+                          <span className="text-xs font-medium">UID serial input</span>
+                          <p className="text-[10.5px] text-muted-foreground">
+                            Convert E016 + 12 hex UID into numeric EPC serial
+                          </p>
+                        </div>
+                        <Switch
+                          id="serial-is-uid"
+                          checked={serialIsUid}
+                          onCheckedChange={setSerialIsUid}
+                          aria-label="UID serial input"
                         />
-                      )}
-                      {field.key === 'serial' && quickConfig.usesUidToggle && (
-                        <div className="flex items-start justify-between gap-3 rounded-lg border border-border/35 bg-muted/20 px-3 py-2.5 ring-1 ring-border/15">
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <Label htmlFor="serial-is-uid" className="text-sm font-medium leading-snug">
-                              UID input
+                      </label>
+                    )}
+
+                    {(quickConfig.usesCompanyPrefixLength || quickConfig.usesFilter) && (
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {quickConfig.usesCompanyPrefixLength && (
+                          <div className="space-y-1">
+                            <Label className="text-xs font-medium text-muted-foreground">
+                              Company prefix length
                             </Label>
-                            <p className="text-[11px] leading-relaxed text-muted-foreground">E016 + 12 hex → EPC serial</p>
+                            <Select value={companyPrefixLen} onValueChange={setCompanyPrefixLen}>
+                              <SelectTrigger className="h-8 rounded-lg border-border/60 bg-background text-xs">
+                                <SelectValue placeholder="Length" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="6">6 digits</SelectItem>
+                                <SelectItem value="7">7 digits</SelectItem>
+                                <SelectItem value="8">8 digits</SelectItem>
+                                <SelectItem value="9">9 digits</SelectItem>
+                                <SelectItem value="10">10 digits</SelectItem>
+                                <SelectItem value="11">11 digits</SelectItem>
+                                <SelectItem value="12">12 digits</SelectItem>
+                              </SelectContent>
+                            </Select>
                           </div>
-                          <Switch id="serial-is-uid" className="mt-0.5 shrink-0" checked={serialIsUid} onCheckedChange={setSerialIsUid} />
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                        )}
 
-                  {(quickConfig.usesCompanyPrefixLength || quickConfig.usesFilter) && (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      {quickConfig.usesCompanyPrefixLength && (
-                        <div className="space-y-2">
-                          <Label className="text-sm font-medium">Company prefix length</Label>
-                          <Select value={companyPrefixLen} onValueChange={setCompanyPrefixLen}>
-                            <SelectTrigger className="h-10 rounded-lg border-border/50 bg-background/80">
-                              <SelectValue placeholder="Length" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="6">6 digits</SelectItem>
-                              <SelectItem value="7">7 digits</SelectItem>
-                              <SelectItem value="8">8 digits</SelectItem>
-                              <SelectItem value="9">9 digits</SelectItem>
-                              <SelectItem value="10">10 digits</SelectItem>
-                              <SelectItem value="11">11 digits</SelectItem>
-                              <SelectItem value="12">12 digits</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
-
-                      {quickConfig.usesFilter && (
-                        <div className="space-y-2">
-                          <Label className="text-sm font-medium">Filter value</Label>
-                          <Select value={filterValue} onValueChange={setFilterValue}>
-                            <SelectTrigger className="h-10 rounded-lg border-border/50 bg-background/80">
-                              <SelectValue placeholder="Filter" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="0">0 — All others (retail)</SelectItem>
-                              <SelectItem value="1">1 — POS trade item</SelectItem>
-                              <SelectItem value="2">2 — Full case transport</SelectItem>
-                              <SelectItem value="3">3 — Reserved</SelectItem>
-                              <SelectItem value="4">4 — Inner pack</SelectItem>
-                              <SelectItem value="5">5 — Reserved</SelectItem>
-                              <SelectItem value="6">6 — Unit load</SelectItem>
-                              <SelectItem value="7">7 — Component</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              ) : tdtFieldsLoading ? (
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  Loading TDT field definitions for{' '}
-                  <span className="font-mono text-foreground">{encodeScheme || 'SGTIN-96'}</span>…
-                </p>
-              ) : (
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  No quick fields for{' '}
-                  <span className="font-mono text-foreground">{encodeScheme || 'this scheme'}</span>
-                  . Paste an AI JSON, Digital Link, or bare identifier above.
-                </p>
-              )}
-            </div>
-
-            <Button
-              onClick={() => void handleEncode()}
-              variant="outline"
-              disabled={encoding}
-              className="mt-auto h-10 w-full rounded-lg border-primary/35 bg-primary/[0.04] font-medium text-primary hover:bg-primary/[0.08] hover:text-primary"
-            >
-              {encoding ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Encoding…
-                </>
-              ) : (
-                'Encode'
-              )}
-            </Button>
-
-            {encodedResult && (
-              <div
-                className={cn(
-                  'space-y-3 rounded-xl border p-4 ring-1',
-                  encodedResult.error
-                    ? 'border-destructive/40 bg-destructive/[0.06] ring-destructive/10'
-                    : 'border-primary/25 bg-primary/[0.06] ring-primary/10'
-                )}
-              >
-                {encodedResult.error ? (
-                  <p className="text-sm font-medium text-destructive">{encodedResult.error}</p>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                        Generated EPC (hex)
-                      </Label>
-                      {encodedResult.scheme && (
-                        <Badge variant="outline" className="font-mono text-[10px] font-normal">
-                          {encodedResult.scheme}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-stretch gap-2">
-                      <code className="block min-h-[2.75rem] flex-1 break-all rounded-lg border border-border/40 bg-background/80 p-3 font-mono text-xs leading-relaxed ring-1 ring-border/15 sm:text-sm">
-                        {encodedResult.value}
-                      </code>
-                      <CopyButton text={encodedResult.value} />
-                    </div>
-                    {encodedResult.value && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 w-full text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={() => {
-                          if (encodedResult.value) {
-                            setEpcInput(encodedResult.value)
-                            void handleDecode()
-                          }
-                        }}
-                      >
-                        <ArrowDown className="mr-1.5 h-3 w-3" />
-                        Send to decoder
-                      </Button>
+                        {quickConfig.usesFilter && (
+                          <div className="space-y-1">
+                            <Label className="text-xs font-medium text-muted-foreground">
+                              Filter value
+                            </Label>
+                            <Select value={filterValue} onValueChange={setFilterValue}>
+                              <SelectTrigger className="h-8 rounded-lg border-border/60 bg-background text-xs">
+                                <SelectValue placeholder="Filter" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="0">0 — All others (retail)</SelectItem>
+                                <SelectItem value="1">1 — POS trade item</SelectItem>
+                                <SelectItem value="2">2 — Full case transport</SelectItem>
+                                <SelectItem value="3">3 — Reserved</SelectItem>
+                                <SelectItem value="4">4 — Inner pack</SelectItem>
+                                <SelectItem value="5">5 — Reserved</SelectItem>
+                                <SelectItem value="6">6 — Unit load</SelectItem>
+                                <SelectItem value="7">7 — Component</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
+                ) : tdtFieldsLoading ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Loading TDT field definitions for{' '}
+                    <span className="font-mono text-foreground">{encodeScheme || 'SGTIN-96'}</span>…
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    No quick fields for{' '}
+                    <span className="font-mono text-foreground">{encodeScheme || 'this scheme'}</span>.
+                    Paste an AI JSON, Digital Link, or bare identifier above.
+                  </p>
                 )}
               </div>
-            )}
-          </CardContent>
-        </Card>
+            </div>
+
+            {/* Sticky Encoder Footer Action */}
+            <div className="shrink-0 border-t border-border/50 bg-card/80 px-4 py-3">
+              <Button
+                type="button"
+                onClick={() => void handleEncode()}
+                disabled={encoding}
+                className="h-9 w-full gap-2 rounded-lg text-xs font-semibold shadow-sm"
+              >
+                {encoding ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Encoding…
+                  </>
+                ) : (
+                  <>
+                    <ArrowUp className="h-3.5 w-3.5" />
+                    Encode to HEX
+                  </>
+                )}
+              </Button>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   )

@@ -267,9 +267,55 @@ contextBridge.exposeInMainWorld('electronAPI', {
     user: string,
     password: string,
     port?: number,
-    options?: { engine?: 'mysql' | 'postgres'; database?: string; ssl?: boolean; port?: number },
+    options?: {
+      engine?: 'mysql' | 'postgres'
+      database?: string
+      ssl?: boolean
+      port?: number
+      sessionId?: string
+      sshTunnel?: {
+        enabled?: boolean
+        sshHost: string
+        sshPort?: number
+        sshUser: string
+        sshPassword?: string
+        sshPrivateKeyPath?: string
+        sshPassphrase?: string
+      }
+    },
   ) => ipcRenderer.invoke('db-connect', host, user, password, port, options),
-  dbDisconnect: () => ipcRenderer.invoke('db-disconnect'),
+  dbDisconnect: (sessionId?: string) => ipcRenderer.invoke('db-disconnect', sessionId),
+  dbSwitchSession: (sessionId: string) => ipcRenderer.invoke('db-switch-session', sessionId),
+  dbListActiveSessions: () => ipcRenderer.invoke('db-list-active-sessions'),
+  dbGetProcesslist: (sessionId?: string) => ipcRenderer.invoke('db-get-processlist', sessionId),
+  dbKillQuery: (pid: number | string, sessionId?: string) =>
+    ipcRenderer.invoke('db-kill-query', pid, sessionId),
+  dbGetDiskUsage: (database?: string, sessionId?: string) =>
+    ipcRenderer.invoke('db-get-disk-usage', database, sessionId),
+  dbGetFullSchemaDiff: (database: string, sessionId?: string) =>
+    ipcRenderer.invoke('db-get-full-schema-diff', database, sessionId),
+  dbFetchForeignRow: (
+    database: string,
+    table: string,
+    column: string,
+    value: unknown,
+    sessionId?: string,
+  ) => ipcRenderer.invoke('db-fetch-foreign-row', database, table, column, value, sessionId),
+  dbExecBatchTx: (
+    database: string,
+    statements: Array<{ sql: string; params?: unknown[] }>,
+    sessionId?: string,
+  ) => ipcRenderer.invoke('db-exec-batch-tx', database, statements, sessionId),
+  dbRunMultiQuery: (script: string, database?: string, sessionId?: string) =>
+    ipcRenderer.invoke('db-run-multi-query', script, database, sessionId),
+  dbDumpTablesSql: (
+    database: string,
+    tables: string[],
+    opts?: { includeSchema?: boolean; includeData?: boolean; maxRowsPerTable?: number },
+    sessionId?: string,
+  ) => ipcRenderer.invoke('db-dump-tables-sql', database, tables, opts, sessionId),
+  dbRestoreSqlContent: (database: string, sqlContent: string, sessionId?: string) =>
+    ipcRenderer.invoke('db-restore-sql-content', database, sqlContent, sessionId),
   dbListDatabases: () => ipcRenderer.invoke('db-list-databases'),
   dbGetTables: (database: string) => ipcRenderer.invoke('db-get-tables', database),
   dbGetTableData: (
@@ -904,6 +950,70 @@ contextBridge.exposeInMainWorld('electronAPI', {
     fromBeginning?: boolean
     timeoutMs?: number
   }) => ipcRenderer.invoke('automation-kafka-op', payload),
+  automationSftpTransfer: (payload: {
+    host: string
+    port?: number
+    username: string
+    password?: string
+    privateKeyPath?: string
+    passphrase?: string
+    operation: 'upload' | 'download' | 'list' | 'delete' | 'mkdir'
+    localPath?: string
+    remotePath: string
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-sftp-transfer', payload),
+  automationS3Op: (payload: {
+    bucket: string
+    region: string
+    accessKeyId: string
+    secretAccessKey: string
+    sessionToken?: string
+    endpoint?: string
+    operation: 'list' | 'get' | 'put' | 'delete' | 'presign'
+    key: string
+    content?: string
+    localPath?: string
+    expiresInSec?: number
+  }) => ipcRenderer.invoke('automation-s3-op', payload),
+  sftpGrep: (
+    sessionId: string,
+    dirPath: string,
+    query: string,
+    opts?: { regex?: boolean; caseSensitive?: boolean; maxMatches?: number },
+  ) => ipcRenderer.invoke('sftp-grep', sessionId, dirPath, query, opts),
+  sftpArchiveOp: (
+    sessionId: string,
+    payload: { op: 'compress' | 'extract'; paths: string[]; destPath: string; format?: 'tar.gz' | 'zip' },
+  ) => ipcRenderer.invoke('sftp-archive-op', sessionId, payload),
+  sftpTailStart: (sessionId: string, tailId: string, remotePath: string, initialLines?: number) =>
+    ipcRenderer.invoke('sftp-tail-start', sessionId, tailId, remotePath, initialLines),
+  sftpTailStop: (tailId: string) => ipcRenderer.invoke('sftp-tail-stop', tailId),
+  onSftpTailData: (cb: (payload: { tailId: string; chunk: string }) => void) => {
+    const handler = (_e: unknown, payload: { tailId: string; chunk: string }) => cb(payload)
+    ipcRenderer.on('sftp-tail-data', handler)
+    return () => ipcRenderer.removeListener('sftp-tail-data', handler)
+  },
+  onSftpTailEnd: (cb: (payload: { tailId: string; reason?: string }) => void) => {
+    const handler = (_e: unknown, payload: { tailId: string; reason?: string }) => cb(payload)
+    ipcRenderer.on('sftp-tail-end', handler)
+    return () => ipcRenderer.removeListener('sftp-tail-end', handler)
+  },
+  sftpDiskUsage: (sessionId: string, dirPath: string) =>
+    ipcRenderer.invoke('sftp-disk-usage', sessionId, dirPath),
+  s3DiskUsage: (sessionId: string, dirPath: string) =>
+    ipcRenderer.invoke('s3-disk-usage', sessionId, dirPath),
+  sftpCreateSymlink: (sessionId: string, targetPath: string, linkPath: string) =>
+    ipcRenderer.invoke('sftp-create-symlink', sessionId, targetPath, linkPath),
+  s3PresignUrl: (sessionId: string, remotePath: string, expiresInSec?: number) =>
+    ipcRenderer.invoke('s3-presign-url', sessionId, remotePath, expiresInSec),
+  filesCrossCopy: (payload: {
+    srcProtocol: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat'
+    srcSessionId: string
+    srcPath: string
+    dstProtocol: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat'
+    dstSessionId: string
+    dstPath: string
+  }) => ipcRenderer.invoke('files-cross-copy', payload),
 })
 
 

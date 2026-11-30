@@ -43,7 +43,7 @@ const SCHEME_HELP: Record<EpcScheme, string> = {
 
 export function TagSchemeGenerator({ onGenerated, variant = 'default' }: TagSchemeGeneratorProps) {
   const [open, setOpen] = useState(false)
-  const [scheme, setScheme] = useState<EpcScheme>('sgtin-198')
+  const [scheme, setScheme] = useState<EpcScheme>('sgtin-96')
   const [filter, setFilter] = useState('0')
   const [count, setCount] = useState('5')
   const [startSerial, setStartSerial] = useState('1')

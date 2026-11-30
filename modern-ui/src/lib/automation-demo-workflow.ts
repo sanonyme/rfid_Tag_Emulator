@@ -1154,6 +1154,35 @@ export const DEMO_WORKFLOW = {
         { "id": "xe16", "from": "x-email", "to": "x-speak", "sourceHandle": "out" },
         { "id": "xe17", "from": "x-speak", "to": "x-wait", "sourceHandle": "out" }
       ]
+    },
+    {
+      "id": "n8n-data-triggers-showcase",
+      "name": "5 · Triggers, Data Shaping & Cloud Files",
+      "order": 4,
+      "folder": "Showcase",
+      "tags": ["n8n", "data", "files"],
+      "steps": [
+        { "id": "nt-manual", "type": "TRIGGER_MANUAL", "name": "Manual Start", "position": { "x": 60, "y": 80 }, "params": { "triggerSamplePayload": "{\"orders\":[{\"id\":1,\"status\":\"active\",\"amount\":40},{\"id\":2,\"status\":\"closed\",\"amount\":25},{\"id\":1,\"status\":\"active\",\"amount\":40}]}", "triggerSaveAs": "triggerData" } },
+        { "id": "nt-cron", "type": "TRIGGER_CRON", "name": "Every 5 Min", "position": { "x": 60, "y": 240 }, "params": { "triggerCronExpr": "*/5 * * * *", "triggerSaveAs": "cronData" } },
+        { "id": "nt-hook", "type": "TRIGGER_WEBHOOK", "name": "Incoming Hook", "position": { "x": 60, "y": 400 }, "params": { "triggerWebhookPath": "/hook/orders", "triggerWebhookPort": 8989, "triggerWebhookMethod": "POST", "triggerSaveAs": "hookData" } },
+        { "id": "nt-watch", "type": "TRIGGER_FILE_WATCH", "name": "Watch Exports", "position": { "x": 60, "y": 560 }, "params": { "triggerWatchPath": "/exports", "triggerWatchPattern": "*.csv", "triggerWatchEvents": "add", "triggerSaveAs": "watchData" } },
+        { "id": "nt-split", "type": "DATA_SPLIT", "name": "Extract Orders", "position": { "x": 380, "y": 80 }, "params": { "dataInput": "{{triggerData}}", "dataField": "orders", "dataSaveAs": "orders" } },
+        { "id": "nt-dedupe", "type": "DATA_DEDUPLICATE", "name": "Dedupe by ID", "position": { "x": 680, "y": 80 }, "params": { "dataInput": "{{orders}}", "dataField": "id", "dataSaveAs": "uniqueOrders" } },
+        { "id": "nt-filter", "type": "DATA_FILTER", "name": "Active Only", "position": { "x": 980, "y": 80 }, "params": { "dataInput": "{{uniqueOrders}}", "dataField": "status", "dataOperator": "eq", "dataValue": "active", "dataSaveAs": "activeOrders" } },
+        { "id": "nt-sort", "type": "DATA_SORT", "name": "Sort by Amount", "position": { "x": 1280, "y": 80 }, "params": { "dataInput": "{{activeOrders}}", "dataField": "amount", "dataSortDir": "desc", "dataSortNumeric": true, "dataSaveAs": "sortedOrders" } },
+        { "id": "nt-merge", "type": "DATA_MERGE", "name": "Merge Batch", "position": { "x": 1580, "y": 80 }, "params": { "dataInput": "{{sortedOrders}}", "dataInputB": "[]", "dataMergeMode": "append", "dataSaveAs": "mergedOrders" } },
+        { "id": "nt-agg", "type": "DATA_AGGREGATE", "name": "Total Revenue", "position": { "x": 1880, "y": 80 }, "params": { "dataInput": "{{mergedOrders}}", "dataField": "amount", "dataAggOp": "sum", "dataSaveAs": "totalRevenue" } },
+        { "id": "nt-sftp", "type": "SFTP_TRANSFER", "name": "List SFTP Dir", "position": { "x": 380, "y": 320 }, "params": { "sftpOp": "list", "sftpHost": "{{host}}", "sftpPort": 22, "sftpRemotePath": "/", "sftpSaveAs": "sftpFiles" } },
+        { "id": "nt-s3", "type": "S3_OBJECT", "name": "List S3 Bucket", "position": { "x": 680, "y": 320 }, "params": { "s3Op": "list", "s3Bucket": "my-bucket", "s3Region": "eu-west-1", "s3Key": "", "s3SaveAs": "s3Files" } }
+      ],
+      "edges": [
+        { "id": "nte1", "from": "nt-manual", "to": "nt-split", "sourceHandle": "out" },
+        { "id": "nte2", "from": "nt-split", "to": "nt-dedupe", "sourceHandle": "out" },
+        { "id": "nte3", "from": "nt-dedupe", "to": "nt-filter", "sourceHandle": "out" },
+        { "id": "nte4", "from": "nt-filter", "to": "nt-sort", "sourceHandle": "out" },
+        { "id": "nte5", "from": "nt-sort", "to": "nt-merge", "sourceHandle": "out" },
+        { "id": "nte6", "from": "nt-merge", "to": "nt-agg", "sourceHandle": "out" }
+      ]
     }
   ]
 } as const

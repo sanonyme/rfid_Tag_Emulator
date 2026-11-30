@@ -319,6 +319,8 @@ export interface AutomationCanvasProps {
   onExecuteSelected?: () => void
   /** Stop only the currently viewed workflow */
   onStopSelected?: () => void
+  /** Jump directly to a target sub-workflow sequence from CALL_SEQUENCE / FOR_EACH / LOOP_N */
+  onOpenSubWorkflow?: (sequenceId: string) => void
 }
 
 function AutomationCanvasInner(props: AutomationCanvasProps) {
@@ -388,6 +390,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     onSetDisabled,
     onAlignSelected,
     onRunFromNode,
+    onOpenSubWorkflow,
     onAddFrame,
     onCreateFrameFromSelected,
     onUpdateFrame,
@@ -592,6 +595,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
           onDuplicate: handleDuplicateSingle,
           onToggleDisable: handleToggleDisableSingle,
           onRunNode: onRunFromNode,
+          onOpenSubWorkflow,
         },
       }
     })

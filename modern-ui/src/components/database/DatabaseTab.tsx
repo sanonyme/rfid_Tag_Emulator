@@ -9,7 +9,35 @@ import {
 } from 'react'
 import {
   AlertCircle,
+  Check,
+  Database,
+  Eye,
+  Plus,
+  ShieldCheck,
+  X,
 } from 'lucide-react'
+import { Button } from '../ui/button'
+import { cn } from '@/lib/utils'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
+import {
+  DB_ENV_STYLES,
+  type DbEnvBadge,
+  type DbSshTunnelConfig,
+  type SavedDbConnection,
+} from '@/lib/db-saved-connections'
+import {
+  DbVisualFilterBar,
+  applyVisualFiltersToRows,
+  type VisualFilterChip,
+} from './DbVisualFilterBar'
+import { DbCellInspectorDrawer, type InspectedDbCell } from './DbCellInspectorDrawer'
+import { DbSavedQueriesDialog } from './DbSavedQueriesDialog'
+import {
+  DbServerMonitorDialog,
+  DbSchemaDiffDialog,
+  DbDumpRestoreDialog,
+} from './DbToolsDialogs'
+import type { SqlMultiResultSet } from './DbSqlPanel'
 import { toast } from 'sonner'
 import { Skeleton } from '../ui/skeleton'
 import { useTourInteractionOptional } from '@/contexts/TourInteractionContext'
@@ -101,7 +129,23 @@ interface DatabaseTabProps {
   active?: boolean
 }
 
-export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps) {
+interface DatabaseSessionViewProps extends DatabaseTabProps {
+  sessionId: string
+  onMetaChange?: (meta: { connected: boolean; label: string; env: DbEnvBadge }) => void
+}
+
+interface StagedDbOp {
+  id: string
+  cellKey: string
+  rowIdx: number
+  col: string
+  newValue: string | null
+  sql: string
+  params: unknown[]
+  previewSql: string
+}
+
+function DatabaseSessionView({ host, connected, active = true, sessionId, onMetaChange }: DatabaseSessionViewProps) {
   const tourIx = useTourInteractionOptional()
   const [dbConnected, setDbConnected] = useState(false)
   const [connecting, setConnecting] = useState(false)
@@ -113,6 +157,26 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
   const [dbPort, setDbPort] = useState('3306')
   const [dbName, setDbName] = useState('')
   const [dbSsl, setDbSsl] = useState(false)
+  const [envBadge, setEnvBadge] = useState<DbEnvBadge>('dev')
+  const [sshTunnel, setSshTunnel] = useState<DbSshTunnelConfig>({
+    enabled: false,
+    sshHost: '',
+    sshPort: 22,
+    sshUser: '',
+    sshPassword: '',
+    sshPrivateKeyPath: '',
+  })
+  const [visualFilters, setVisualFilters] = useState<VisualFilterChip[]>([])
+  const [inspectedCell, setInspectedCell] = useState<InspectedDbCell | null>(null)
+  const [stagingMode, setStagingMode] = useState(false)
+  const [stagedOps, setStagedOps] = useState<StagedDbOp[]>([])
+  const [stagingPreviewOpen, setStagingPreviewOpen] = useState(false)
+  const [committingStaged, setCommittingStaged] = useState(false)
+  const [savedQueriesOpen, setSavedQueriesOpen] = useState(false)
+  const [monitorOpen, setMonitorOpen] = useState(false)
+  const [schemaDiffOpen, setSchemaDiffOpen] = useState(false)
+  const [dumpRestoreOpen, setDumpRestoreOpen] = useState(false)
+  const [multiQueryResults, setMultiQueryResults] = useState<SqlMultiResultSet[]>([])
   const [rememberCreds, setRememberCreds] = useState(false)
   const [credsLoaded, setCredsLoaded] = useState(false)
   const [directHost, setDirectHost] = useState('')
@@ -412,27 +476,57 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
       engine: dbEngine,
       database: dbName.trim() || undefined,
       ssl: dbSsl,
+      ...(sessionId !== 'default' ? { sessionId } : {}),
+      ...(sshTunnel.enabled && sshTunnel.sshHost.trim() ? { sshTunnel } : {}),
     })
     if (result.ok) {
       setDbConnected(true)
       setDatabases(result.databases.map((d) => ({ name: d, tables: undefined, expanded: false, loading: false })))
+      onMetaChange?.({ connected: true, label: `${dbHost}:${dbPortNumber}`, env: envBadge })
       if (rememberCreds) persistCreds()
       else clearCreds()
     } else {
       setError(result.error)
     }
     setConnecting(false)
-  }, [dbHost, dbUser, dbPass, dbPortNumber, dbEngine, dbName, dbSsl, rememberCreds, persistCreds, clearCreds])
+  }, [dbHost, dbUser, dbPass, dbPortNumber, dbEngine, dbName, dbSsl, sessionId, sshTunnel, envBadge, onMetaChange, rememberCreds, persistCreds, clearCreds])
+
+  const handleApplySavedProfile = useCallback((p: SavedDbConnection) => {
+    setDirectHost(p.host)
+    setDbEngine(p.engine)
+    setDbPort(String(p.port))
+    setDbUser(p.user)
+    setDbPass(p.password)
+    setDbName(p.database ?? '')
+    setDbSsl(Boolean(p.ssl))
+    setEnvBadge(p.env ?? 'dev')
+    setSshTunnel(
+      p.sshTunnel ?? {
+        enabled: false,
+        sshHost: '',
+        sshPort: 22,
+        sshUser: '',
+        sshPassword: '',
+        sshPrivateKeyPath: '',
+      },
+    )
+    toast.info(`Loaded profile "${p.name}" — click Connect`)
+  }, [])
 
   const handleDisconnect = useCallback(async () => {
     if (!window.electronAPI) return
-    await window.electronAPI.dbDisconnect()
+    await window.electronAPI.dbDisconnect(sessionId !== 'default' ? sessionId : undefined)
     setDbConnected(false)
+    onMetaChange?.({ connected: false, label: dbHost ? `${dbHost}:${dbPortNumber}` : 'New DB', env: envBadge })
     setDatabases([])
     setSelectedDb('')
     setSelectedTable('')
     setTableColumns([])
     setTableRows([])
+    setVisualFilters([])
+    setInspectedCell(null)
+    setStagedOps([])
+    setMultiQueryResults([])
     setQueryColumns([])
     setQueryRows([])
     setQueryMessage('')
@@ -882,6 +976,43 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
     expandSqlPanelForResults()
 
     const start = performance.now()
+    const hasMultiple =
+      sqlText.trim().split(';').filter((s) => s.trim().length > 0).length > 1 &&
+      Boolean(window.electronAPI.dbRunMultiQuery)
+
+    if (hasMultiple && window.electronAPI.dbRunMultiQuery) {
+      const multi = await window.electronAPI.dbRunMultiQuery(
+        sqlText.trim(),
+        selectedDbRef.current || undefined,
+        sessionId !== 'default' ? sessionId : undefined,
+      )
+      setQueryTime(Math.round(performance.now() - start))
+      if (multi.ok && multi.results.length > 0) {
+        setMultiQueryResults(multi.results)
+        const first = multi.results[0]!
+        setQueryColumns(first.columns)
+        setQueryRows(first.rows)
+        setQueryMessage(`${multi.results.length} statements executed`)
+        setQueryError(multi.results.find((r) => r.error)?.error ?? '')
+      } else if (!multi.ok) {
+        setMultiQueryResults([])
+        setQueryColumns([])
+        setQueryRows([])
+        setQueryMessage('')
+        setQueryError(multi.error)
+      }
+      setQueryRunning(false)
+      tourIx?.markDbQueryRan()
+      const entry: QueryHistoryEntry = { sql: sqlText.trim(), timestamp: Date.now(), database: selectedDbRef.current || undefined }
+      setQueryHistory((prev) => {
+        const next = [entry, ...prev.filter((h) => h.sql !== entry.sql)].slice(0, 100)
+        saveQueryHistory(next)
+        return next
+      })
+      return
+    }
+
+    setMultiQueryResults([])
     const result = await window.electronAPI.dbExecuteQuery(
       sqlText.trim(),
       selectedDbRef.current || undefined,
@@ -1706,6 +1837,44 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
     const pkValues: Record<string, any> = {}
     for (const pk of primaryKeys) pkValues[pk] = row[pk]
 
+    if (stagingMode) {
+      const nextVal = editValue || null
+      const q = (id: string) => quoteIdent(id)
+      const whereParts = primaryKeys.map((pk) => `${q(pk)} = ?`)
+      const sql = `UPDATE ${q(selectedTable)} SET ${q(editingCell.col)} = ? WHERE ${whereParts.join(' AND ')}`
+      const params = [nextVal, ...primaryKeys.map((pk) => row[pk])]
+      const fmtVal = (v: unknown) =>
+        v === null || v === undefined
+          ? 'NULL'
+          : typeof v === 'number'
+            ? String(v)
+            : `'${String(v).replace(/'/g, "''")}'`
+      const previewSql = `UPDATE ${q(selectedTable)} SET ${q(editingCell.col)} = ${fmtVal(nextVal)} WHERE ${primaryKeys.map((pk) => `${q(pk)} = ${fmtVal(row[pk])}`).join(' AND ')};`
+      const cellKey = `${editingCell.rowIdx}:${editingCell.col}`
+      setStagedOps((prev) => [
+        ...prev.filter((op) => op.cellKey !== cellKey),
+        {
+          id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          cellKey,
+          rowIdx: editingCell.rowIdx,
+          col: editingCell.col,
+          newValue: nextVal,
+          sql,
+          params,
+          previewSql,
+        },
+      ])
+      setTableRows((prev) =>
+        prev.map((r) => {
+          const match = primaryKeys.every((pk) => r[pk] === row[pk])
+          return match ? { ...r, [editingCell.col]: nextVal } : r
+        }),
+      )
+      setEditingCell(null)
+      setEditValue('')
+      return
+    }
+
     setEditSaving(true)
     const result = await window.electronAPI.dbUpdateCell(
       selectedDb, selectedTable, pkValues, editingCell.col, editValue || null
@@ -1726,14 +1895,117 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
       setError(result.error)
       setTimeout(() => setError(''), 3000)
     }
-  }, [editingCell, editValue, primaryKeys, selectedDb, selectedTable])
+  }, [editingCell, editValue, primaryKeys, selectedDb, selectedTable, stagingMode])
+
+  const commitStagedOps = useCallback(async () => {
+    if (stagedOps.length === 0 || !window.electronAPI?.dbExecBatchTx) return
+    setCommittingStaged(true)
+    try {
+      const res = await window.electronAPI.dbExecBatchTx(
+        selectedDb,
+        stagedOps.map((op) => ({ sql: op.sql, params: op.params })),
+        sessionId !== 'default' ? sessionId : undefined,
+      )
+      if (res.ok) {
+        toast.success(`Committed ${res.executed} staged change(s) in transaction`)
+        setStagedOps([])
+        setStagingPreviewOpen(false)
+        loadPage(selectedDb, selectedTable, currentPage, pageSize)
+      } else {
+        toast.error(res.error)
+      }
+    } finally {
+      setCommittingStaged(false)
+    }
+  }, [stagedOps, selectedDb, selectedTable, sessionId, loadPage, currentPage, pageSize])
+
+  const discardStagedOps = useCallback(() => {
+    setStagedOps([])
+    setStagingPreviewOpen(false)
+    if (selectedDb && selectedTable) {
+      loadPage(selectedDb, selectedTable, currentPage, pageSize)
+    }
+  }, [selectedDb, selectedTable, loadPage, currentPage, pageSize])
+
+  const visibleTableRows = useMemo(
+    () => applyVisualFiltersToRows(tableRows, visualFilters),
+    [tableRows, visualFilters],
+  )
+  const foreignKeysForTable = useMemo(
+    () => (schemaData?.foreignKeys ?? []).filter((fk) => fk.childTable === selectedTable),
+    [schemaData, selectedTable],
+  )
+  const foreignKeyCols = useMemo(
+    () => new Set(foreignKeysForTable.flatMap((fk) => fk.childColumns)),
+    [foreignKeysForTable],
+  )
+  const stagedCellKeys = useMemo(
+    () => new Set(stagedOps.map((o) => o.cellKey)),
+    [stagedOps],
+  )
+  const inspectedFk = useMemo(() => {
+    if (!inspectedCell) return null
+    return (
+      foreignKeysForTable.find((fk) => fk.childColumns.includes(inspectedCell.column)) ?? null
+    )
+  }, [inspectedCell, foreignKeysForTable])
+
+  const handleSaveInspectedCell = useCallback(
+    async (newValue: string) => {
+      if (!inspectedCell || !window.electronAPI || primaryKeys.length === 0) return
+      const pkValues: Record<string, unknown> = {}
+      for (const pk of primaryKeys) pkValues[pk] = inspectedCell.row[pk]
+      const res = await window.electronAPI.dbUpdateCell(
+        selectedDb,
+        selectedTable,
+        pkValues,
+        inspectedCell.column,
+        newValue || null,
+      )
+      if (res.ok) {
+        setTableRows((prev) =>
+          prev.map((r) =>
+            primaryKeys.every((pk) => r[pk] === inspectedCell.row[pk])
+              ? { ...r, [inspectedCell.column]: newValue || null }
+              : r,
+          ),
+        )
+        setInspectedCell((cur) =>
+          cur ? { ...cur, value: newValue || null, row: { ...cur.row, [cur.column]: newValue || null } } : null,
+        )
+        toast.success('Cell updated')
+      } else {
+        toast.error(res.error)
+      }
+    },
+    [inspectedCell, primaryKeys, selectedDb, selectedTable],
+  )
+
+  const handleAutomateCurrentQuery = useCallback(() => {
+    const sqlText = getEditorQuery() || (selectedTable ? `SELECT * FROM ${quoteIdent(selectedTable)} LIMIT 100;` : 'SELECT 1;')
+    crossTabBridge.dispatch({
+      kind: 'automate-db-query',
+      sql: sqlText,
+      database: selectedDb || dbName || undefined,
+      name: selectedTable ? `Query ${selectedTable}` : 'Database Query',
+      dbConnection: {
+        engine: dbEngine,
+        host: dbHost,
+        port: dbPortNumber,
+        user: dbUser,
+        password: dbPass,
+        database: selectedDb || dbName || undefined,
+      },
+    })
+    toast.success('Sent SQL query to Automation Tab')
+  }, [getEditorQuery, selectedTable, selectedDb, dbName, dbEngine, dbHost, dbPortNumber, dbUser, dbPass])
 
   sortedRowsRef.current = tableRows
 
   const canEdit = !readOnly && primaryKeys.length > 0
 
   if (!connected && !directHost.trim()) {
-    return <DbNoHostScreen onDirectHost={setDirectHost} />
+    return <DbNoHostScreen onDirectHost={setDirectHost} onApplySavedProfile={handleApplySavedProfile} />
   }
 
   if (!dbConnected) {
@@ -1762,6 +2034,11 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
         }}
         onConnect={handleConnect}
         onChangeHost={!connected ? () => setDirectHost('') : undefined}
+        envBadge={envBadge}
+        onEnvBadgeChange={setEnvBadge}
+        sshTunnel={sshTunnel}
+        onSshTunnelChange={setSshTunnel}
+        onApplySavedProfile={handleApplySavedProfile}
       />
     )
   }
@@ -1769,11 +2046,17 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
   const hasTableContext = Boolean(selectedDb && (selectedTable || tableView === 'schema'))
 
   return (
-    <div className="flex h-full min-h-0" data-tour="tour-database">
+    <div
+      className="flex h-full min-h-0 overflow-hidden rounded-2xl border border-border/60 bg-card/50 shadow-sm"
+      data-tour="tour-database"
+    >
       <DbSidebar
         ref={sidebarRef}
         width={sidebarWidth}
         host={`${dbHost}:${dbPortNumber}`}
+        engine={dbEngine}
+        envBadge={envBadge}
+        sshEnabled={Boolean(sshTunnel.enabled && sshTunnel.sshHost.trim())}
         databases={databases}
         selectedDb={selectedDb}
         selectedTable={selectedTable}
@@ -1793,16 +2076,22 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
         onPaneContextMenu={openPaneSidebarMenu}
         onDatabaseContextMenu={openDatabaseSidebarMenu}
         onTableContextMenu={openTableSidebarMenu}
+        onOpenMonitor={() => setMonitorOpen(true)}
+        onOpenSchemaDiff={() => setSchemaDiffOpen(true)}
+        onOpenDumpRestore={() => setDumpRestoreOpen(true)}
       />
 
-      {/* Sidebar resize handle */}
-      <div onMouseDown={handleSidebarDragStart} className="shrink-0 w-2 cursor-col-resize flex items-center justify-center group">
-        <div className="w-0.5 h-8 rounded-full bg-border/40 transition-colors group-hover:bg-primary/40 group-active:bg-primary/60" />
+      {/* Zero-gap sidebar resize handle overlaid directly on the 1px border */}
+      <div className="relative z-10 w-0 shrink-0">
+        <div
+          onMouseDown={handleSidebarDragStart}
+          className="absolute inset-y-0 -left-[3px] w-[6px] cursor-col-resize transition-colors hover:bg-primary/30 active:bg-primary/50"
+        />
       </div>
 
-      {/* Main column */}
-      <div ref={containerRef} className="flex-1 flex flex-col min-w-0 min-h-0">
-        <div className="flex-1 min-h-0 flex flex-col border border-border/40 rounded-xl bg-card/60 ring-1 ring-border/20 overflow-hidden relative">
+      {/* Right Stage: Table Workbench + Docked SQL Console */}
+      <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/45">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {hasTableContext ? (
             <>
               <DbTableToolbar
@@ -1893,30 +2182,121 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
               ) : tableView === 'structure' ? (
                 <DbStructureTable structure={tableStructure} loading={structureLoading} />
               ) : (
-                <DbDataGrid
-                  columns={tableColumns}
-                  rows={tableRows}
-                  columnTypes={columnTypes}
-                  primaryKeys={primaryKeys}
-                  pageStart={pageStart}
-                  loading={tableLoading}
-                  canEdit={canEdit}
-                  tableSearch={tableSearch}
-                  sortColumn={sortColumn}
-                  sortDir={sortDir}
-                  onSort={handleSort}
-                  selectedRowIdxs={selectedRowIdxs}
-                  onToggleRowSelect={toggleRowSelect}
-                  onToggleSelectAll={toggleSelectAll}
-                  editingCell={editingCell}
-                  editValue={editValue}
-                  editSaving={editSaving}
-                  onStartEdit={startEditing}
-                  onEditValueChange={setEditValue}
-                  onSaveEdit={saveEdit}
-                  onCancelEdit={cancelEditing}
-                  onDeleteRow={(row, idx) => setDeleteConfirm({ row, idx })}
-                />
+                <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+                  <DbVisualFilterBar
+                    columns={tableColumns}
+                    filters={visualFilters}
+                    onChange={setVisualFilters}
+                    highlighted={stagingMode || stagedOps.length > 0}
+                    onRunAsSql={(whereClause) => {
+                      if (!selectedTable || !whereClause) return
+                      const q = `SELECT * FROM ${quoteIdent(selectedTable)} WHERE ${whereClause} LIMIT 500;`
+                      setEditorSql(q)
+                      setSqlCollapsed(false)
+                      void executeQuery(q)
+                    }}
+                    rightSlot={
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <label
+                          className="inline-flex cursor-pointer select-none items-center gap-1.5 text-muted-foreground hover:text-foreground"
+                          title="Stage grid edits into a SQL transaction so you can review before committing"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={stagingMode}
+                            disabled={!canEdit}
+                            onChange={(e) => setStagingMode(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-border/60 accent-amber-500"
+                          />
+                          <ShieldCheck
+                            className={cn(
+                              'h-3.5 w-3.5',
+                              stagingMode ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
+                            )}
+                          />
+                          <span className={cn(stagingMode && 'font-semibold text-amber-700 dark:text-amber-300')}>
+                            Safe Staging
+                          </span>
+                        </label>
+                        {stagedOps.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                              {stagedOps.length} staged
+                            </span>
+                            <Button size="sm" variant="outline" className="h-6 gap-1 rounded-md px-2 text-[10.5px]" onClick={() => setStagingPreviewOpen(true)}>
+                              <Eye className="h-3 w-3" />
+                              Preview
+                            </Button>
+                            <Button size="sm" className="h-6 gap-1 rounded-md bg-emerald-600 px-2 text-[10.5px] text-white hover:bg-emerald-700" disabled={committingStaged} onClick={() => void commitStagedOps()}>
+                              <Check className="h-3 w-3" />
+                              Commit
+                            </Button>
+                            <Button size="sm" variant="ghost" className="h-6 rounded-md px-2 text-[10.5px] text-destructive hover:bg-destructive/10" onClick={discardStagedOps}>
+                              Discard
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    }
+                  />
+
+                  <div className="flex flex-1 min-h-0 overflow-hidden">
+                    <DbDataGrid
+                      columns={tableColumns}
+                      rows={visibleTableRows}
+                      columnTypes={columnTypes}
+                      primaryKeys={primaryKeys}
+                      pageStart={pageStart}
+                      loading={tableLoading}
+                      canEdit={canEdit}
+                      tableSearch={tableSearch}
+                      sortColumn={sortColumn}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      selectedRowIdxs={selectedRowIdxs}
+                      onToggleRowSelect={toggleRowSelect}
+                      onToggleSelectAll={toggleSelectAll}
+                      editingCell={editingCell}
+                      editValue={editValue}
+                      editSaving={editSaving}
+                      onStartEdit={startEditing}
+                      onEditValueChange={setEditValue}
+                      onSaveEdit={saveEdit}
+                      onCancelEdit={cancelEditing}
+                      onDeleteRow={(row, idx) => setDeleteConfirm({ row, idx })}
+                      foreignKeyCols={foreignKeyCols}
+                      stagedCellKeys={stagedCellKeys}
+                      onInspectCell={(row, rowIdx, col, value) =>
+                        setInspectedCell({
+                          database: selectedDb,
+                          table: selectedTable,
+                          rowIndex: rowIdx,
+                          column: col,
+                          columnType: columnTypes[col],
+                          value,
+                          row,
+                        })
+                      }
+                    />
+                    {inspectedCell && (
+                      <DbCellInspectorDrawer
+                        cell={inspectedCell}
+                        canEdit={canEdit}
+                        foreignKey={inspectedFk}
+                        sessionId={sessionId !== 'default' ? sessionId : undefined}
+                        onClose={() => setInspectedCell(null)}
+                        onSaveCell={handleSaveInspectedCell}
+                        onJumpToTable={(tbl, filterCol, filterVal) => {
+                          setInspectedCell(null)
+                          handleSelectTable(selectedDb, tbl)
+                          setVisualFilters([
+                            { id: `fk-${Date.now()}`, column: filterCol, op: '=', value: filterVal },
+                          ])
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
               )}
 
               {selectedRowIdxs.size > 0 && tableView === 'data' && (
@@ -1947,10 +2327,13 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
           )}
         </div>
 
-        {/* Editor resize handle */}
+        {/* Zero-gap SQL Console resize handle overlaid directly on the 1px border */}
         {!sqlCollapsed && (
-          <div onMouseDown={handleDragStart} className="shrink-0 flex h-3 select-none items-center justify-center cursor-row-resize group">
-            <div className="h-0.5 w-8 rounded-full bg-border/40 transition-colors group-hover:bg-primary/40 group-active:bg-primary/60" />
+          <div className="relative z-10 h-0 shrink-0 select-none">
+            <div
+              onMouseDown={handleDragStart}
+              className="absolute inset-x-0 -top-[3px] h-[6px] cursor-row-resize transition-colors hover:bg-primary/30 active:bg-primary/50"
+            />
           </div>
         )}
 
@@ -2003,6 +2386,9 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
           onPrettify={handlePrettifySql}
           onExplain={handleExplainQuery}
           onRun={() => handleRunQuery()}
+          onOpenSavedQueries={() => setSavedQueriesOpen(true)}
+          onAutomateQuery={handleAutomateCurrentQuery}
+          multiResults={multiQueryResults}
         />
       </div>
 
@@ -2198,6 +2584,72 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
         />
       )}
 
+      <DbSavedQueriesDialog
+        open={savedQueriesOpen}
+        onOpenChange={setSavedQueriesOpen}
+        currentSql={getEditorQuery()}
+        onInsertSql={(sqlText) => {
+          setEditorSql(sqlText)
+          setSqlCollapsed(false)
+        }}
+        onRunSql={(sqlText) => {
+          setEditorSql(sqlText)
+          setSqlCollapsed(false)
+          void executeQuery(sqlText)
+        }}
+      />
+
+      <DbServerMonitorDialog
+        open={monitorOpen}
+        onOpenChange={setMonitorOpen}
+        selectedDb={selectedDb}
+        sessionId={sessionId !== 'default' ? sessionId : undefined}
+      />
+
+      <DbSchemaDiffDialog
+        open={schemaDiffOpen}
+        onOpenChange={setSchemaDiffOpen}
+        databases={databases.map((d) => d.name)}
+        selectedDb={selectedDb}
+        sessionId={sessionId !== 'default' ? sessionId : undefined}
+        onRunMigrationSql={(sqlText) => {
+          setEditorSql(sqlText)
+          setSqlCollapsed(false)
+        }}
+      />
+
+      <DbDumpRestoreDialog
+        open={dumpRestoreOpen}
+        onOpenChange={setDumpRestoreOpen}
+        selectedDb={selectedDb}
+        tables={databases.find((d) => d.name === selectedDb)?.tables?.map((t) => t.name) ?? []}
+        sessionId={sessionId !== 'default' ? sessionId : undefined}
+        onRestored={() => void refreshDatabases()}
+      />
+
+      {stagingPreviewOpen && (
+        <SubtleModal className="max-w-2xl">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Staged SQL Transaction Preview ({stagedOps.length})</h3>
+              <button type="button" onClick={() => setStagingPreviewOpen(false)} className="rounded p-1 hover:bg-muted">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <pre className="max-h-72 overflow-auto rounded-xl border border-border/60 bg-muted/30 p-3 font-mono text-xs">
+              {`BEGIN;\n${stagedOps.map((o) => o.previewSql).join('\n')}\nCOMMIT;`}
+            </pre>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => setStagingPreviewOpen(false)}>Close</Button>
+              <Button size="sm" variant="ghost" className="text-destructive" onClick={discardStagedOps}>Discard All</Button>
+              <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700" disabled={committingStaged} onClick={() => void commitStagedOps()}>
+                Commit Transaction
+              </Button>
+            </div>
+          </div>
+        </SubtleModal>
+      )}
+
       <input
         ref={importInputRef}
         type="file"
@@ -2205,6 +2657,155 @@ export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps
         className="hidden"
         onChange={(e) => void handleImportFileChange(e)}
       />
+    </div>
+  )
+}
+
+interface DbConnectionTabItem {
+  id: string
+  label: string
+  connected: boolean
+  env: DbEnvBadge
+}
+
+/**
+ * Multi-Connection Database Workspace wrapper.
+ * Supports simultaneous MySQL/PostgreSQL tabs with instant session switching,
+ * while staying sleek and zero-clutter when a single connection is open.
+ */
+export function DatabaseTab({ host, connected, active = true }: DatabaseTabProps) {
+  const [tabs, setTabs] = useState<DbConnectionTabItem[]>(() => [
+    { id: 'default', label: host ? `${host}:3306` : 'Connection 1', connected: false, env: 'dev' },
+  ])
+  const [activeId, setActiveId] = useState('default')
+
+  const switchTab = useCallback(async (id: string) => {
+    setActiveId(id)
+    await window.electronAPI?.dbSwitchSession?.(id)
+  }, [])
+
+  const addTab = useCallback(async () => {
+    const id = `db-tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    setTabs((prev) => [...prev, { id, label: `Connection ${prev.length + 1}`, connected: false, env: 'dev' }])
+    setActiveId(id)
+    await window.electronAPI?.dbSwitchSession?.(id)
+  }, [])
+
+  const closeTab = useCallback(
+    async (id: string) => {
+      await window.electronAPI?.dbDisconnect?.(id)
+      setTabs((prev) => {
+        if (prev.length <= 1) return prev
+        const next = prev.filter((t) => t.id !== id)
+        if (id === activeId) {
+          const fallback = next[next.length - 1]!.id
+          setActiveId(fallback)
+          void window.electronAPI?.dbSwitchSession?.(fallback)
+        }
+        return next
+      })
+    },
+    [activeId],
+  )
+
+  const showTabBar = tabs.length > 1 || tabs.some((t) => t.connected)
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      {showTabBar && (
+        <div
+          className="flex shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl border border-border/60 bg-card/80 px-2 py-1.5 shadow-xs"
+          role="tablist"
+          aria-label="Database connections"
+        >
+          {tabs.map((tab) => {
+            const isAct = tab.id === activeId
+            const envStyle = DB_ENV_STYLES[tab.env]
+            return (
+              <div
+                key={tab.id}
+                className={cn(
+                  'group flex max-w-[240px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-all',
+                  isAct
+                    ? 'border-border/80 bg-background font-semibold text-foreground shadow-2xs'
+                    : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                )}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isAct}
+                  onClick={() => void switchTab(tab.id)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 truncate text-left"
+                >
+                  <span
+                    className={cn(
+                      'h-2 w-2 shrink-0 rounded-full',
+                      tab.connected ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                    )}
+                  />
+                  <Database className={cn('h-3.5 w-3.5 shrink-0', isAct ? 'text-primary' : 'opacity-70')} />
+                  <span className="truncate font-mono">{tab.label}</span>
+                  {tab.connected && (
+                    <span className={cn('rounded border px-1.5 py-px text-[9px] font-bold', envStyle.badgeClass)}>
+                      {envStyle.label}
+                    </span>
+                  )}
+                </button>
+                {tabs.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void closeTab(tab.id)
+                    }}
+                    className="cursor-pointer rounded p-0.5 opacity-60 transition-colors hover:bg-destructive/15 hover:text-destructive hover:opacity-100"
+                    aria-label={`Close ${tab.label}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            onClick={() => void addTab()}
+            title="Open another simultaneous database connection tab"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New DB Tab
+          </Button>
+        </div>
+      )}
+
+      <div className="relative flex-1 min-h-0">
+        {tabs.map((tab) => {
+          const isAct = tab.id === activeId
+          return (
+            <div key={tab.id} className={cn('h-full min-h-0', !isAct && 'hidden')}>
+              <DatabaseSessionView
+                host={host}
+                connected={connected}
+                active={active && isAct}
+                sessionId={tab.id}
+                onMetaChange={(meta) =>
+                  setTabs((prev) =>
+                    prev.map((t) =>
+                      t.id === tab.id
+                        ? { ...t, connected: meta.connected, label: meta.label, env: meta.env }
+                        : t,
+                    ),
+                  )
+                }
+              />
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

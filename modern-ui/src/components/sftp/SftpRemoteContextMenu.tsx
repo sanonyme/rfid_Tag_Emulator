@@ -14,6 +14,11 @@ import {
   GitCompare,
   ShieldCheck,
   Star,
+  Terminal,
+  Archive,
+  Link2,
+  Send,
+  Workflow,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { SftpFileNode } from './SftpFileTree'
@@ -84,6 +89,15 @@ export interface SftpRemoteContextMenuProps {
   onChecksum?: () => void
   onToggleFavorite?: () => void
   isFavorite?: boolean
+  onTailLive?: () => void
+  onCompressTar?: () => void
+  onCompressZip?: () => void
+  onExtractHere?: () => void
+  onCreateSymlink?: () => void
+  onPresignLink?: () => void
+  onCrossCopy?: () => void
+  onOpenTerminalHere?: () => void
+  onAutomatePath?: () => void
 }
 
 export function SftpRemoteContextMenu({
@@ -107,6 +121,15 @@ export function SftpRemoteContextMenu({
   onChecksum,
   onToggleFavorite,
   isFavorite,
+  onTailLive,
+  onCompressTar,
+  onCompressZip,
+  onExtractHere,
+  onCreateSymlink,
+  onPresignLink,
+  onCrossCopy,
+  onOpenTerminalHere,
+  onAutomatePath,
 }: SftpRemoteContextMenuProps) {
   const [fileNamesOpen, setFileNamesOpen] = useState(false)
   const [submenuSide, setSubmenuSide] = useState<'right' | 'left'>('right')
@@ -230,6 +253,39 @@ export function SftpRemoteContextMenu({
         shortcut="Ctrl+C"
         onClick={() => run(onCopyPath)}
       />
+
+      {(onTailLive || onCompressTar || onExtractHere || onPresignLink || onCrossCopy || onOpenTerminalHere || onAutomatePath) && (
+        <>
+          <div className="border-t border-border/50 my-1" />
+          {isFile && onTailLive && (
+            <CtxButton icon={Terminal} label="Tail Live (tail -f)" onClick={() => run(onTailLive)} />
+          )}
+          {onCompressTar && (
+            <CtxButton icon={Archive} label="Compress (.tar.gz)" onClick={() => run(onCompressTar)} />
+          )}
+          {onCompressZip && (
+            <CtxButton icon={Archive} label="Compress (.zip)" onClick={() => run(onCompressZip)} />
+          )}
+          {isFile && onExtractHere && /\.(zip|tar\.gz|tgz|gz)$/i.test(node.name) && (
+            <CtxButton icon={Archive} label="Extract Here" onClick={() => run(onExtractHere)} />
+          )}
+          {onCreateSymlink && (
+            <CtxButton icon={Link2} label="Create Symlink…" onClick={() => run(onCreateSymlink)} />
+          )}
+          {isFile && onPresignLink && (
+            <CtxButton icon={Link2} label="Presigned Share Link…" onClick={() => run(onPresignLink)} />
+          )}
+          {isFile && onCrossCopy && (
+            <CtxButton icon={Send} label="Copy to Another Tab…" onClick={() => run(onCrossCopy)} />
+          )}
+          {onOpenTerminalHere && (
+            <CtxButton icon={Terminal} label="Open Terminal Here" onClick={() => run(onOpenTerminalHere)} />
+          )}
+          {onAutomatePath && (
+            <CtxButton icon={Workflow} label="Automate in Auto Tab…" onClick={() => run(onAutomatePath)} />
+          )}
+        </>
+      )}
 
       <div className="border-t border-border/50 my-1" />
 

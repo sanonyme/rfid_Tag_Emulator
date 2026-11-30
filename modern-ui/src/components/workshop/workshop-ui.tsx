@@ -1,14 +1,15 @@
 import { memo, type ReactNode } from 'react'
-import { Lock } from 'lucide-react'
+import { Check, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { RARITY_INFO, type ItemDef, type Rarity } from '@/lib/workshop-items'
+import { RARITY_PILL } from './workshop-theme'
 
-/** Stepped corners so panels and slots read as pixel art. */
-export const PIXEL_CLIP =
-  'polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px))'
+/** Subtle chamfer kept exported for backward compatibility with existing consumers. */
+export const PIXEL_CLIP = 'none'
 
+/** Unified modern theme-native Workshop modal shell (adapts to Light, Dark & custom themes). */
 export const GAME_DIALOG =
-  '[scrollbar-color:#80634e_#2b211d] [&_*]:[scrollbar-color:#80634e_#2b211d] max-h-[85dvh] gap-0 overflow-y-auto border-[#70523f] bg-[#281f1d] p-0 text-stone-100 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.75)] sm:rounded-xl [&>button:last-child]:text-[#c8b7a7] [&>button:last-child:hover]:bg-white/10 [&>button:last-child:hover]:text-white'
+  'max-h-[88dvh] gap-0 overflow-hidden rounded-2xl border border-border/75 bg-card p-0 text-card-foreground shadow-2xl [&>button:last-child]:right-3.5 [&>button:last-child]:top-3.5 [&>button:last-child]:rounded-lg [&>button:last-child]:p-1.5 [&>button:last-child]:text-muted-foreground [&>button:last-child:hover]:bg-accent [&>button:last-child:hover]:text-foreground'
 
 type PixelArtProps = {
   rows: readonly string[]
@@ -32,7 +33,17 @@ export const PixelArt = memo(function PixelArt({ rows, palette, size, silhouette
       while (end < row.length && row[end] === ch) end++
       const color = palette[ch]
       if (color) {
-        rects.push(<rect key={`${x}-${y}`} x={x} y={y} width={end - x} height={1} fill={silhouette ? '#574236' : color} />)
+        rects.push(
+          <rect
+            key={`${x}-${y}`}
+            x={x}
+            y={y}
+            width={end - x}
+            height={1}
+            fill={silhouette ? 'currentColor' : color}
+            opacity={silhouette ? 0.22 : 1}
+          />,
+        )
       }
       x = end
     }
@@ -56,11 +67,14 @@ export function ItemIcon({ item, size, silhouette, className }: { item: ItemDef;
 }
 
 export function RarityTag({ rarity, className }: { rarity: Rarity; className?: string }) {
-  const { color, label } = RARITY_INFO[rarity]
+  const { label } = RARITY_INFO[rarity]
   return (
     <span
-      className={cn('inline-flex items-center px-1.5 py-px text-[10px] font-bold uppercase tracking-[0.08em]', className)}
-      style={{ color, background: `${color}1f`, boxShadow: `inset 0 0 0 1px ${color}55`, clipPath: PIXEL_CLIP }}
+      className={cn(
+        'inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.07em]',
+        RARITY_PILL[rarity],
+        className,
+      )}
     >
       {label}
     </span>
@@ -80,41 +94,54 @@ type SlotProps = {
   onClick?: () => void
 }
 
-export function ItemSlot({ item, count = 1, size = 52, selected, equipped, locked, silhouette, dim, title, onClick }: SlotProps) {
+export function ItemSlot({ item, count = 1, size = 54, selected, equipped, locked, silhouette, dim, title, onClick }: SlotProps) {
   const color = RARITY_INFO[item.rarity].color
   const style = {
     width: size,
     height: size,
-    clipPath: PIXEL_CLIP,
-    background: silhouette ? '#241b18' : `radial-gradient(circle at 50% 40%, ${color}38, #32241e 72%)`,
-    boxShadow: selected
-      ? `inset 0 0 0 2px #ffe3b5, inset 0 0 14px ${color}66`
-      : `inset 0 0 0 2px ${color}${silhouette ? '26' : '8c'}`,
+    background: silhouette ? undefined : `radial-gradient(circle at 50% 35%, ${color}24, transparent 74%)`,
+    borderColor: selected ? undefined : silhouette ? undefined : `${color}66`,
   }
+  const baseClass = cn(
+    'relative grid shrink-0 place-items-center rounded-xl border bg-background/85 text-muted-foreground shadow-2xs transition-all duration-150',
+    silhouette && 'border-dashed border-border/60 bg-muted/40',
+    selected && 'border-primary ring-2 ring-primary/30 bg-primary/5',
+    dim && 'opacity-40',
+  )
   const body = (
     <>
-      <ItemIcon item={item} size={Math.round(size * 0.66)} silhouette={silhouette} />
+      <ItemIcon item={item} size={Math.round(size * 0.66)} silhouette={silhouette} className="drop-shadow-[0_2px_0_rgba(0,0,0,0.16)]" />
       {silhouette && (
-        <span aria-hidden className="absolute inset-0 grid place-items-center text-sm font-bold text-stone-600">
+        <span aria-hidden className="absolute inset-0 grid place-items-center text-xs font-bold text-muted-foreground/70">
           ?
         </span>
       )}
       {count > 1 && (
-        <span aria-hidden className="absolute bottom-0.5 right-1.5 text-[10px] font-bold tabular-nums text-white [text-shadow:0_1px_0_#000,0_0_3px_#000]">
-          {count}
+        <span
+          aria-hidden
+          className="absolute bottom-1 right-1 rounded-md bg-foreground/85 px-1 text-[9.5px] font-bold leading-4 tabular-nums text-background shadow-2xs"
+        >
+          ×{count}
         </span>
       )}
       {equipped && (
-        <span aria-hidden className="absolute left-1.5 top-0.5 text-[9px] font-black text-amber-300 [text-shadow:0_1px_0_#000]">
-          E
+        <span
+          aria-hidden
+          className="absolute left-1 top-1 grid h-4 w-4 place-items-center rounded-full bg-primary text-primary-foreground shadow-2xs"
+        >
+          <Check className="h-2.5 w-2.5" />
         </span>
       )}
-      {locked && <Lock className="absolute right-1 top-1 h-2.5 w-2.5 text-sky-300" />}
+      {locked && (
+        <span aria-hidden className="absolute right-1 top-1 rounded-full bg-sky-500/20 p-0.5 text-sky-600 dark:text-sky-300">
+          <Lock className="h-2.5 w-2.5" />
+        </span>
+      )}
     </>
   )
   if (!onClick) {
     return (
-      <div title={title ?? item.name} className={cn('relative grid shrink-0 place-items-center', dim && 'opacity-40')} style={style}>
+      <div title={title ?? item.name} className={baseClass} style={style}>
         {body}
       </div>
     )
@@ -126,8 +153,8 @@ export function ItemSlot({ item, count = 1, size = 52, selected, equipped, locke
       aria-label={title ?? item.name}
       onClick={onClick}
       className={cn(
-        'relative grid shrink-0 cursor-pointer place-items-center outline-none transition-transform duration-150 hover:-transtone-y-0.5 focus-visible:-transtone-y-0.5 active:transtone-y-0',
-        dim && 'opacity-40',
+        baseClass,
+        'cursor-pointer outline-none hover:-translate-y-0.5 hover:shadow-md focus-visible:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary/50 active:translate-y-0',
       )}
       style={style}
     >
@@ -136,11 +163,11 @@ export function ItemSlot({ item, count = 1, size = 52, selected, equipped, locke
   )
 }
 
-export function EmptySlot({ size = 52, label }: { size?: number; label?: string }) {
+export function EmptySlot({ size = 54, label }: { size?: number; label?: string }) {
   return (
     <div
-      className="grid shrink-0 place-items-center text-[10px] text-stone-600"
-      style={{ width: size, height: size, clipPath: PIXEL_CLIP, background: '#241b18', boxShadow: 'inset 0 0 0 2px #5c4334' }}
+      className="grid shrink-0 place-items-center rounded-xl border border-dashed border-border/70 bg-muted/30 text-[10px] font-medium text-muted-foreground"
+      style={{ width: size, height: size }}
     >
       {label}
     </div>
@@ -163,10 +190,14 @@ export function PixelButton({
   title?: string
 }) {
   const tones = {
-    plain: 'bg-[#49352a] text-stone-100 hover:bg-[#5e4332] shadow-[inset_0_0_0_2px_#8c684d]',
-    go: 'bg-[#884752] text-white hover:bg-[#a25860] shadow-[inset_0_0_0_2px_#c68582,inset_0_-3px_0_#592c36]',
-    warn: 'bg-[#3a1620] text-rose-100 hover:bg-[#4c1d2a] shadow-[inset_0_0_0_2px_#9f1239]',
-    gold: 'bg-[#a16207] text-amber-50 hover:bg-[#b45309] shadow-[inset_0_0_0_2px_#f59e0b,inset_0_-3px_0_#713f12]',
+    plain:
+      'border border-border/75 bg-background text-foreground hover:bg-accent hover:text-accent-foreground shadow-2xs',
+    go:
+      'border border-primary bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm',
+    warn:
+      'border border-destructive/35 bg-destructive/10 text-destructive hover:bg-destructive/15',
+    gold:
+      'border border-amber-500/60 bg-amber-500 text-amber-950 hover:bg-amber-400 shadow-sm',
   }
   return (
     <button
@@ -175,11 +206,10 @@ export function PixelButton({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        'inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 px-3 text-xs font-bold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-amber-200 disabled:cursor-not-allowed disabled:opacity-40',
+        'inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold outline-none transition-all focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45',
         tones[tone],
         className,
       )}
-      style={{ clipPath: PIXEL_CLIP }}
     >
       {children}
     </button>

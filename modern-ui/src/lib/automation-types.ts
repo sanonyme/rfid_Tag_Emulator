@@ -58,6 +58,27 @@ export type ActionType =
   | 'MQTT'
   | 'REDIS'
   | 'KAFKA'
+  | 'TRIGGER_MANUAL'
+  | 'TRIGGER_CRON'
+  | 'TRIGGER_WEBHOOK'
+  | 'TRIGGER_FILE_WATCH'
+  | 'DATA_SPLIT'
+  | 'DATA_FILTER'
+  | 'DATA_SORT'
+  | 'DATA_AGGREGATE'
+  | 'DATA_DEDUPLICATE'
+  | 'DATA_MERGE'
+  | 'SFTP_TRANSFER'
+  | 'S3_OBJECT'
+
+export function isTriggerNodeType(type: ActionType): boolean {
+  return (
+    type === 'TRIGGER_MANUAL' ||
+    type === 'TRIGGER_CRON' ||
+    type === 'TRIGGER_WEBHOOK' ||
+    type === 'TRIGGER_FILE_WATCH'
+  )
+}
 
 export type FrameColor = 'blue' | 'emerald' | 'amber' | 'purple' | 'cyan' | 'rose' | 'slate'
 
@@ -1264,6 +1285,60 @@ export interface AutomationStep {
     // --- PARALLEL_BRANCH ---
     parallelBranches?: ParallelBranchItem[]
     parallelWaitMode?: ParallelWaitMode
+
+    // --- Shared Central Credential Reference ---
+    credentialId?: string
+
+    // --- On-Canvas TRIGGER_* nodes ---
+    triggerCronExpr?: string
+    triggerWebhookPath?: string
+    triggerWebhookPort?: number
+    triggerWebhookMethod?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'ANY'
+    triggerWatchPath?: string
+    triggerWatchPattern?: string
+    triggerWatchEvents?: 'all' | 'change' | 'add' | 'unlink'
+    triggerSamplePayload?: string
+    triggerSaveAs?: string
+
+    // --- Visual Data Shaping nodes (DATA_*) ---
+    dataInput?: string
+    dataInputB?: string
+    dataField?: string
+    dataOperator?: 'eq' | 'neq' | 'contains' | 'notContains' | 'gt' | 'gte' | 'lt' | 'lte' | 'regex' | 'truthy' | 'empty'
+    dataValue?: string
+    dataSortDir?: 'asc' | 'desc'
+    dataSortNumeric?: boolean
+    dataAggOp?: 'count' | 'sum' | 'avg' | 'min' | 'max' | 'groupCount' | 'unique' | 'join'
+    dataGroupBy?: string
+    dataJoinDelimiter?: string
+    dataMergeMode?: 'append' | 'zip' | 'joinByKey' | 'shallowObject'
+    dataMergeKey?: string
+    dataLimit?: number
+    dataSaveAs?: string
+
+    // --- SFTP_TRANSFER ---
+    sftpOp?: 'upload' | 'download' | 'list' | 'delete' | 'mkdir'
+    sftpHost?: string
+    sftpPort?: number
+    sftpUser?: string
+    sftpPass?: string
+    sftpPrivateKeyPath?: string
+    sftpLocalPath?: string
+    sftpRemotePath?: string
+    sftpSaveAs?: string
+
+    // --- S3_OBJECT ---
+    s3Op?: 'get' | 'put' | 'list' | 'delete' | 'presign'
+    s3Bucket?: string
+    s3Region?: string
+    s3AccessKeyId?: string
+    s3SecretAccessKey?: string
+    s3SessionToken?: string
+    s3Endpoint?: string
+    s3Key?: string
+    s3Body?: string
+    s3ExpiresSec?: number
+    s3SaveAs?: string
   }
 }
 
@@ -1340,6 +1415,10 @@ export interface AutomationSequence {
   inputs?: SequenceInputParam[]
   /** Declared output variable names produced by this sub-workflow */
   outputs?: string[]
+  /** Optional organization folder (e.g. "Ops", "Reports", "Nightly") */
+  folder?: string
+  /** Optional tags for filtering workflows (e.g. ["prod", "sftp"]) */
+  tags?: string[]
 }
 
 export const ALL_ACTION_TYPES: ActionType[] = [
@@ -1402,6 +1481,18 @@ export const ALL_ACTION_TYPES: ActionType[] = [
   'MQTT',
   'REDIS',
   'KAFKA',
+  'TRIGGER_MANUAL',
+  'TRIGGER_CRON',
+  'TRIGGER_WEBHOOK',
+  'TRIGGER_FILE_WATCH',
+  'DATA_SPLIT',
+  'DATA_FILTER',
+  'DATA_SORT',
+  'DATA_AGGREGATE',
+  'DATA_DEDUPLICATE',
+  'DATA_MERGE',
+  'SFTP_TRANSFER',
+  'S3_OBJECT',
 ]
 
 /**
@@ -1608,6 +1699,18 @@ export const DEFAULT_STEP_NAMES: Record<ActionType, string> = {
   MQTT: 'MQTT Pub / Sub',
   REDIS: 'Redis Client',
   KAFKA: 'Kafka Produce / Consume',
+  TRIGGER_MANUAL: 'Manual Trigger',
+  TRIGGER_CRON: 'Schedule (Cron) Trigger',
+  TRIGGER_WEBHOOK: 'Webhook Trigger',
+  TRIGGER_FILE_WATCH: 'File Watch Trigger',
+  DATA_SPLIT: 'Split Out Items',
+  DATA_FILTER: 'Filter Items',
+  DATA_SORT: 'Sort Items',
+  DATA_AGGREGATE: 'Aggregate / Summarize',
+  DATA_DEDUPLICATE: 'Remove Duplicates',
+  DATA_MERGE: 'Merge Datasets',
+  SFTP_TRANSFER: 'SFTP Transfer',
+  S3_OBJECT: 'S3 Object Storage',
 }
 
 export function defaultParamsForType(type: ActionType, extras?: { customPort?: string }): AutomationStep['params'] {
@@ -2050,6 +2153,42 @@ export function defaultParamsForType(type: ActionType, extras?: { customPort?: s
   }
   if (type === 'KAFKA') {
     return { ...base, kafkaOp: 'produce', kafkaBrokers: 'localhost:9092', kafkaClientId: 'zeus-rfid', kafkaTopic: 'rfid-tags', kafkaKey: '', kafkaValue: '{"epc":"{{epc}}"}', kafkaGroupId: 'zeus-group', kafkaMaxMessages: 10, kafkaFromBeginning: false, kafkaTimeoutMs: 15000, kafkaSaveAs: 'kafkaResult' }
+  }
+  if (type === 'TRIGGER_MANUAL') {
+    return { ...base, triggerSamplePayload: '{"source":"manual"}', triggerSaveAs: 'triggerData' }
+  }
+  if (type === 'TRIGGER_CRON') {
+    return { ...base, triggerCronExpr: '*/5 * * * *', triggerSaveAs: 'triggerData' }
+  }
+  if (type === 'TRIGGER_WEBHOOK') {
+    return { ...base, triggerWebhookPath: '/hook/start', triggerWebhookPort: 8989, triggerWebhookMethod: 'POST', triggerSaveAs: 'webhookPayload' }
+  }
+  if (type === 'TRIGGER_FILE_WATCH') {
+    return { ...base, triggerWatchPath: '', triggerWatchPattern: '*.csv', triggerWatchEvents: 'add', triggerSaveAs: 'fileEvent' }
+  }
+  if (type === 'DATA_SPLIT') {
+    return { ...base, dataInput: '{{items}}', dataField: '', dataLimit: 0, dataSaveAs: 'splitItems' }
+  }
+  if (type === 'DATA_FILTER') {
+    return { ...base, dataInput: '{{items}}', dataField: 'status', dataOperator: 'eq', dataValue: 'active', dataSaveAs: 'filteredItems' }
+  }
+  if (type === 'DATA_SORT') {
+    return { ...base, dataInput: '{{items}}', dataField: 'name', dataSortDir: 'asc', dataSortNumeric: false, dataSaveAs: 'sortedItems' }
+  }
+  if (type === 'DATA_AGGREGATE') {
+    return { ...base, dataInput: '{{items}}', dataField: 'amount', dataAggOp: 'sum', dataGroupBy: '', dataJoinDelimiter: ', ', dataSaveAs: 'aggResult' }
+  }
+  if (type === 'DATA_DEDUPLICATE') {
+    return { ...base, dataInput: '{{items}}', dataField: 'id', dataSaveAs: 'uniqueItems' }
+  }
+  if (type === 'DATA_MERGE') {
+    return { ...base, dataInput: '{{listA}}', dataInputB: '{{listB}}', dataMergeMode: 'append', dataMergeKey: 'id', dataSaveAs: 'mergedItems' }
+  }
+  if (type === 'SFTP_TRANSFER') {
+    return { ...base, sftpOp: 'download', sftpHost: '{{host}}', sftpPort: 22, sftpUser: '', sftpPass: '', sftpLocalPath: '', sftpRemotePath: '/var/log/app.log', sftpSaveAs: 'sftpResult' }
+  }
+  if (type === 'S3_OBJECT') {
+    return { ...base, s3Op: 'get', s3Bucket: '', s3Region: 'eu-west-1', s3AccessKeyId: '', s3SecretAccessKey: '', s3Endpoint: '', s3Key: 'exports/latest.json', s3Body: '', s3ExpiresSec: 3600, s3SaveAs: 's3Result' }
   }
   return base
 }

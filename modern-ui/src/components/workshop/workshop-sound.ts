@@ -144,3 +144,35 @@ export function playUnlock() {
   ;[784, 988, 1175, 1568].forEach((f, i) => tone(ac, f, now + i * 0.07, 0.22, 0.05, 'square'))
   bell(ac, 2093, now + 0.3, 0.04)
 }
+
+/** Crisp, gentle hop sound when jumping on snow. */
+export function playJump() {
+  const ac = context()
+  if (!ac) return
+  sweep(ac, 280, 560, ac.currentTime, 0.11, 0.035, 'triangle')
+}
+
+/** Airy shimmer for a mid-air wing double-jump. */
+export function playWingFlap() {
+  const ac = context()
+  if (!ac) return
+  const now = ac.currentTime
+  sweep(ac, 420, 880, now, 0.14, 0.04, 'sine')
+  tone(ac, 1318.5, now + 0.04, 0.14, 0.025, 'triangle')
+}
+
+/** Warm cozy hearth chord for campfire & snowman interactions. */
+export function playWarm() {
+  const ac = context()
+  if (!ac) return
+  const now = ac.currentTime
+  ;[523.25, 659.25, 783.99].forEach((f, i) => tone(ac, f, now + i * 0.05, 0.28, 0.032, 'sine'))
+}
+
+/** Sparkly ascending arpeggio when catching a drifting wishing star. */
+export function playWish() {
+  const ac = context()
+  if (!ac) return
+  const now = ac.currentTime
+  ;[1046.5, 1318.5, 1568, 2093, 2637].forEach((f, i) => bell(ac, f, now + i * 0.06, 0.032))
+}

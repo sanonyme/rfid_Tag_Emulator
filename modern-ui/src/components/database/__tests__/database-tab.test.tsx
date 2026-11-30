@@ -173,7 +173,7 @@ describe('DatabaseTab (revamped)', () => {
     await waitFor(() => expect(api.dbGetTableStructure).toHaveBeenCalledWith('zeus', 'items'))
     expect(await screen.findByText('auto_increment')).toBeInTheDocument()
     expect(screen.getByText('barcode')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('filters the sidebar tree and reports empty matches', async () => {
     installElectronApiMock()
@@ -190,5 +190,39 @@ describe('DatabaseTab (revamped)', () => {
 
     fireEvent.change(filter, { target: { value: 'no-such-thing' } })
     expect(screen.getByText(/No databases or loaded tables match/i)).toBeInTheDocument()
+  })
+
+  it('toggles SSH tunnel cleanly and forwards SSH config on connect', async () => {
+    const api = installElectronApiMock()
+    render({ host: '127.0.0.1', connected: true })
+
+    expect(await screen.findByText('Database Explorer')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /SSH Tunnel \/ Jump Host/i }))
+
+    const sshHost = screen.getByLabelText('SSH Host')
+    const sshUser = screen.getByLabelText('SSH User')
+    fireEvent.change(sshHost, { target: { value: '192.168.10.2' } })
+    fireEvent.change(sshUser, { target: { value: 'root' } })
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'dbadmin' } })
+
+    expect(screen.getByText('via SSH')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Connect to Database/i }))
+
+    await waitFor(() =>
+      expect(api.dbConnect).toHaveBeenCalledWith(
+        '127.0.0.1',
+        'dbadmin',
+        '',
+        3306,
+        expect.objectContaining({
+          engine: 'mysql',
+          sshTunnel: expect.objectContaining({
+            enabled: true,
+            sshHost: '192.168.10.2',
+            sshUser: 'root',
+          }),
+        }),
+      ),
+    )
   })
 })

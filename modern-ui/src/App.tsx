@@ -6,6 +6,7 @@ import { TitleBar } from './components/TitleBar'
 import { ProfileManager, type Profile } from './components/ProfileManager'
 import type { AutomationSequence } from './lib/automation-types'
 import { migrateStepsToSequences } from './lib/automation-types'
+import { crossTabBridge } from './lib/cross-tab-bridge'
 import { TCPEmulatorClient, HandheldServerClient, OCRClient } from './lib/tcp-client'
 import { applyTheme, getSavedTheme, themeForcesDark, THEME_CHANGE_EVENT } from './lib/themes'
 import { loadSettings } from './lib/settings'
@@ -298,6 +299,17 @@ function App() {
       if (res?.ok) setIsAdmin(true)
     })
   }, [])
+
+  // Cross-tab navigation bridge (DB -> Automation, Files -> Terminal/Logs/Automation, Auto -> Files/Logs)
+  React.useEffect(() => {
+    return crossTabBridge.onNavigate((targetTab) => {
+      if ((targetTab === 'terminal' || targetTab === 'logs') && !isAdmin) {
+        toast.info('Sign in to Admin mode to open Terminal or Log Analyzer')
+        return
+      }
+      switchTab(targetTab)
+    })
+  }, [isAdmin, switchTab])
 
   // Generator Tab
   const [genMode, setGenMode] = useState<GenMode>('barcode')

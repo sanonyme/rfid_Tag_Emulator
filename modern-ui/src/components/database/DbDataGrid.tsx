@@ -9,7 +9,9 @@ import {
   Check,
   CheckSquare,
   Copy,
+  Eye,
   KeyRound,
+  Link2,
   Loader2,
   Pencil,
   Square,
@@ -52,21 +54,24 @@ export interface DbDataGridProps {
   onSaveEdit: () => void
   onCancelEdit: () => void
   onDeleteRow: (row: any, idx: number) => void
+  onInspectCell?: (row: any, rowIdx: number, col: string, value: any) => void
+  foreignKeyCols?: Set<string>
+  stagedCellKeys?: Set<string>
 }
 
 function GridSkeleton({ columns }: { columns: string[] }) {
   const colCount = Math.max(4, Math.min(columns.length || 5, 8))
   return (
-    <div className="flex-1 overflow-hidden px-3 py-2 space-y-1.5" aria-busy>
+    <div className="flex-1 space-y-2 overflow-hidden px-4 py-3" aria-busy>
       <div className="flex gap-2 pb-1.5">
         {Array.from({ length: colCount }).map((_, i) => (
-          <Skeleton key={i} className="h-5 flex-1 rounded-md opacity-80" />
+          <Skeleton key={i} className="h-6 flex-1 rounded-lg opacity-80" />
         ))}
       </div>
       {Array.from({ length: 10 }).map((_, r) => (
         <div key={r} className="flex gap-2" style={{ opacity: Math.max(0.25, 1 - r * 0.08) }}>
           {Array.from({ length: colCount }).map((_, c) => (
-            <Skeleton key={c} className="h-6 flex-1 rounded-md" />
+            <Skeleton key={c} className="h-7 flex-1 rounded-lg" />
           ))}
         </div>
       ))}
@@ -97,6 +102,9 @@ export function DbDataGrid({
   onSaveEdit,
   onCancelEdit,
   onDeleteRow,
+  onInspectCell,
+  foreignKeyCols,
+  stagedCellKeys,
 }: DbDataGridProps) {
   const [cellCtx, setCellCtx] = useState<CellCtx | null>(null)
 
@@ -126,45 +134,55 @@ export function DbDataGrid({
   const pkSet = new Set(primaryKeys)
 
   return (
-    <div className="flex-1 overflow-auto">
-      <table className="w-full text-sm border-collapse">
+    <div className="flex-1 overflow-auto bg-background/40">
+      <table className="w-full border-collapse text-sm">
         <thead className="sticky top-0 z-10">
-          <tr className="bg-muted/90 backdrop-blur-sm shadow-[0_1px_0_hsl(var(--border))]">
+          <tr className="bg-muted/95 shadow-[0_1px_0_hsl(var(--border))] backdrop-blur-md">
             {hasSelectCol && (
-              <th className="px-2 py-2 w-8">
+              <th className="w-9 px-2.5 py-2.5 text-center">
                 <button
                   onClick={onToggleSelectAll}
-                  className="text-muted-foreground hover:text-foreground transition-colors align-middle"
+                  className="cursor-pointer align-middle text-muted-foreground transition-colors hover:text-foreground"
                   title={selectedRowIdxs.size === rows.length && rows.length > 0 ? 'Deselect all' : 'Select all rows on page'}
                 >
                   {selectedRowIdxs.size === rows.length && rows.length > 0 ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-primary" />
+                    <CheckSquare className="h-3.5 w-3.5 text-primary" />
                   ) : (
-                    <Square className="w-3.5 h-3.5" />
+                    <Square className="h-3.5 w-3.5" />
                   )}
                 </button>
               </th>
             )}
-            <th className="px-3 py-2 text-left text-xs font-semibold text-muted-foreground w-12">#</th>
-            {columns.map((col) => (
-              <th
-                key={col}
-                onClick={() => onSort(col)}
-                className="px-3 py-1.5 text-left text-xs font-semibold text-muted-foreground cursor-pointer hover:text-foreground hover:bg-accent/40 transition-colors select-none"
-                title="Click to sort"
-              >
-                <span className="flex items-center gap-1">
-                  {pkSet.has(col) && <KeyRound className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
-                  {col}
-                  {sortColumn === col && sortDir === 'asc' && <ArrowUp className="w-3 h-3 text-primary" />}
-                  {sortColumn === col && sortDir === 'desc' && <ArrowDown className="w-3 h-3 text-primary" />}
-                </span>
-                {columnTypes[col] && (
-                  <span className="block text-[9px] font-normal text-muted-foreground/50 mt-0.5">{columnTypes[col]}</span>
-                )}
-              </th>
-            ))}
-            {canEdit && <th className="w-8" />}
+            <th className="w-12 px-3 py-2.5 text-left font-mono text-[11px] font-semibold text-muted-foreground">
+              #
+            </th>
+            {columns.map((col) => {
+              const isSorted = sortColumn === col && sortDir !== null
+              return (
+                <th
+                  key={col}
+                  onClick={() => onSort(col)}
+                  className={cn(
+                    'cursor-pointer select-none px-3 py-2 text-left text-xs font-semibold transition-colors hover:bg-accent/60 hover:text-foreground',
+                    isSorted ? 'bg-primary/[0.06] text-primary' : 'text-foreground/85',
+                  )}
+                  title="Click to sort"
+                >
+                  <span className="flex items-center gap-1.5">
+                    {pkSet.has(col) && <KeyRound className="h-3 w-3 shrink-0 text-amber-500" />}
+                    <span className="truncate">{col}</span>
+                    {sortColumn === col && sortDir === 'asc' && <ArrowUp className="h-3 w-3 shrink-0 text-primary" />}
+                    {sortColumn === col && sortDir === 'desc' && <ArrowDown className="h-3 w-3 shrink-0 text-primary" />}
+                  </span>
+                  {columnTypes[col] && (
+                    <span className="mt-0.5 block font-mono text-[9.5px] font-normal text-muted-foreground/75">
+                      {columnTypes[col]}
+                    </span>
+                  )}
+                </th>
+              )
+            })}
+            {canEdit && <th className="w-9" />}
           </tr>
         </thead>
         <tbody>
@@ -172,33 +190,35 @@ export function DbDataGrid({
             <tr
               key={i}
               className={cn(
-                'db-data-row border-b border-border/30 hover:bg-accent/30 group transition-colors',
-                selectedRowIdxs.has(i) && 'bg-primary/10 hover:bg-primary/15',
+                'db-data-row group border-b border-border/40 transition-colors even:bg-muted/[0.16] hover:bg-accent/45',
+                selectedRowIdxs.has(i) && 'bg-primary/10 even:bg-primary/10 hover:bg-primary/15',
               )}
             >
               {hasSelectCol && (
-                <td className="px-2 py-1.5">
+                <td className="px-2.5 py-2 text-center">
                   <button
                     onClick={() => onToggleRowSelect(i)}
-                    className="text-muted-foreground hover:text-foreground transition-colors align-middle"
+                    className="cursor-pointer align-middle text-muted-foreground transition-colors hover:text-foreground"
                   >
                     {selectedRowIdxs.has(i) ? (
-                      <CheckSquare className="w-3.5 h-3.5 text-primary" />
+                      <CheckSquare className="h-3.5 w-3.5 text-primary" />
                     ) : (
-                      <Square className="w-3.5 h-3.5" />
+                      <Square className="h-3.5 w-3.5" />
                     )}
                   </button>
                 </td>
               )}
-              <td className="px-3 py-1.5 text-xs text-muted-foreground/70 tabular-nums">{pageStart + i}</td>
+              <td className="px-3 py-2 font-mono text-[11px] tabular-nums text-muted-foreground/75">
+                {pageStart + i}
+              </td>
               {columns.map((col) => {
                 const isEditing = editingCell?.rowIdx === i && editingCell?.col === col
                 return (
                   <td
                     key={col}
                     className={cn(
-                      'px-3 py-1.5 font-mono text-xs max-w-[300px] relative',
-                      isEditing ? 'p-0' : 'truncate',
+                      'relative max-w-[300px] px-3 py-2 font-mono text-xs',
+                      isEditing ? 'p-1' : 'truncate',
                       canEdit && !isEditing && 'cursor-pointer',
                     )}
                     title={isEditing ? undefined : String(row[col] ?? 'NULL')}
@@ -209,7 +229,7 @@ export function DbDataGrid({
                     }}
                   >
                     {isEditing ? (
-                      <div className="flex items-center gap-0">
+                      <div className="flex items-center gap-0.5 rounded-lg border border-primary/60 bg-background p-0.5 shadow-sm ring-2 ring-primary/20">
                         <input
                           autoFocus
                           value={editValue}
@@ -223,49 +243,70 @@ export function DbDataGrid({
                             }
                           }}
                           disabled={editSaving}
-                          className="w-full px-2 py-1 text-xs font-mono bg-background border border-primary/50 rounded-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+                          className="w-full bg-transparent px-1.5 py-0.5 font-mono text-xs text-foreground focus:outline-none"
                         />
                         <button
                           onClick={() => onEditValueChange('')}
-                          className="p-1 text-amber-500 hover:bg-amber-500/10 rounded-sm shrink-0"
+                          className="shrink-0 cursor-pointer rounded p-1 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
                           title="Set NULL"
                         >
-                          <span className="text-[9px] font-bold">∅</span>
+                          <span className="text-[9.5px] font-bold">∅</span>
                         </button>
                         <button
                           onClick={onSaveEdit}
                           disabled={editSaving}
-                          className="p-1 text-emerald-500 hover:bg-emerald-500/10 rounded-sm shrink-0"
+                          className="shrink-0 cursor-pointer rounded p-1 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
                           title="Save (Enter)"
                         >
-                          {editSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                          {editSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
                         </button>
                         <button
                           onClick={onCancelEdit}
-                          className="p-1 text-muted-foreground hover:bg-accent rounded-sm shrink-0"
+                          className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground hover:bg-accent"
                           title="Cancel (Esc)"
                         >
-                          <X className="w-3 h-3" />
+                          <X className="h-3 w-3" />
                         </button>
                       </div>
                     ) : row[col] === null || row[col] === undefined ? (
-                      <span className="inline-flex items-center rounded px-1 py-px text-[10px] font-medium italic tracking-wide text-muted-foreground/70 bg-muted/50 ring-1 ring-border/40">
+                      <span className="inline-flex items-center rounded-md border border-border/60 bg-muted/60 px-1.5 py-px text-[10px] font-medium italic tracking-wide text-muted-foreground">
                         NULL
                       </span>
                     ) : (
-                      <span>{String(row[col])}</span>
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1',
+                          stagedCellKeys?.has(`${i}:${col}`) &&
+                            'rounded-md bg-amber-500/20 px-1.5 py-px text-amber-800 ring-1 ring-amber-500/45 dark:text-amber-200',
+                        )}
+                      >
+                        <span>{String(row[col])}</span>
+                        {foreignKeyCols?.has(col) && onInspectCell && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onInspectCell(row, i, col, row[col])
+                            }}
+                            className="inline-flex shrink-0 cursor-pointer rounded p-0.5 text-primary/75 transition-colors hover:bg-primary/15 hover:text-primary"
+                            title="Peek referenced foreign-key row"
+                          >
+                            <Link2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
                     )}
                   </td>
                 )
               })}
               {canEdit && (
-                <td className="px-1 py-1.5">
+                <td className="px-1.5 py-2 text-center">
                   <button
                     onClick={() => onDeleteRow(row, i)}
-                    className="p-0.5 rounded opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all"
+                    className="cursor-pointer rounded-md p-1 text-muted-foreground opacity-0 transition-all hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
                     title="Delete row"
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </td>
               )}
@@ -275,11 +316,15 @@ export function DbDataGrid({
             <tr>
               <td
                 colSpan={columns.length + 1 + (hasSelectCol ? 1 : 0) + (canEdit ? 1 : 0)}
-                className="px-4 py-12"
+                className="px-4 py-14"
               >
-                <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                  <Table2 className="w-8 h-8 opacity-20" />
-                  <span className="text-sm">{tableSearch ? 'No rows match your search' : 'Table is empty'}</span>
+                <div className="flex flex-col items-center gap-2.5 text-muted-foreground">
+                  <div className="grid h-11 w-11 place-items-center rounded-2xl border border-dashed border-border/80 bg-muted/30">
+                    <Table2 className="h-5 w-5 opacity-45" />
+                  </div>
+                  <span className="text-xs font-medium">
+                    {tableSearch ? 'No rows match your search' : 'Table is empty'}
+                  </span>
                 </div>
               </td>
             </tr>
@@ -287,55 +332,69 @@ export function DbDataGrid({
         </tbody>
       </table>
 
-      {cellCtx && createPortal(
-        <FlippedContextMenu x={cellCtx.x} y={cellCtx.y} onClick={(e) => e.stopPropagation()}>
-          <MenuItem
-            icon={Copy}
-            onClick={() => {
-              setCellCtx(null)
-              void copyText(cellCtx.row[cellCtx.col] === null ? 'NULL' : String(cellCtx.row[cellCtx.col]), 'Value')
-            }}
-          >
-            Copy value
-          </MenuItem>
-          <MenuItem
-            icon={Braces}
-            onClick={() => {
-              setCellCtx(null)
-              const obj: Record<string, any> = {}
-              columns.forEach((c) => { obj[c] = cellCtx.row[c] })
-              void copyText(JSON.stringify(obj, null, 2), 'Row JSON')
-            }}
-          >
-            Copy row as JSON
-          </MenuItem>
-          {canEdit && (
-            <>
-              <MenuSeparator />
+      {cellCtx &&
+        createPortal(
+          <FlippedContextMenu x={cellCtx.x} y={cellCtx.y} onClick={(e) => e.stopPropagation()}>
+            {onInspectCell && (
               <MenuItem
-                icon={Pencil}
+                icon={Eye}
                 onClick={() => {
                   setCellCtx(null)
-                  onStartEdit(cellCtx.row, cellCtx.rowIdx, cellCtx.col, cellCtx.row[cellCtx.col])
+                  onInspectCell(cellCtx.row, cellCtx.rowIdx, cellCtx.col, cellCtx.row[cellCtx.col])
                 }}
               >
-                Edit cell
+                Inspect cell / FK peek
               </MenuItem>
-              <MenuItem
-                icon={Trash2}
-                destructive
-                onClick={() => {
-                  setCellCtx(null)
-                  onDeleteRow(cellCtx.row, cellCtx.rowIdx)
-                }}
-              >
-                Delete row…
-              </MenuItem>
-            </>
-          )}
-        </FlippedContextMenu>,
-        document.body,
-      )}
+            )}
+            <MenuItem
+              icon={Copy}
+              onClick={() => {
+                setCellCtx(null)
+                void copyText(cellCtx.row[cellCtx.col] === null ? 'NULL' : String(cellCtx.row[cellCtx.col]), 'Value')
+              }}
+            >
+              Copy value
+            </MenuItem>
+            <MenuItem
+              icon={Braces}
+              onClick={() => {
+                setCellCtx(null)
+                const obj: Record<string, any> = {}
+                columns.forEach((c) => {
+                  obj[c] = cellCtx.row[c]
+                })
+                void copyText(JSON.stringify(obj, null, 2), 'Row JSON')
+              }}
+            >
+              Copy row as JSON
+            </MenuItem>
+            {canEdit && (
+              <>
+                <MenuSeparator />
+                <MenuItem
+                  icon={Pencil}
+                  onClick={() => {
+                    setCellCtx(null)
+                    onStartEdit(cellCtx.row, cellCtx.rowIdx, cellCtx.col, cellCtx.row[cellCtx.col])
+                  }}
+                >
+                  Edit cell
+                </MenuItem>
+                <MenuItem
+                  icon={Trash2}
+                  destructive
+                  onClick={() => {
+                    setCellCtx(null)
+                    onDeleteRow(cellCtx.row, cellCtx.rowIdx)
+                  }}
+                >
+                  Delete row…
+                </MenuItem>
+              </>
+            )}
+          </FlippedContextMenu>,
+          document.body,
+        )}
     </div>
   )
 }

@@ -4,11 +4,27 @@ import { toPng } from 'html-to-image'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Button } from './ui/button'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card'
 import { Badge } from './ui/badge'
 import { Switch } from './ui/switch'
-import { Download, Copy, Printer, RefreshCw, Tag, RotateCcw, AlertCircle, Eraser } from 'lucide-react'
+import {
+  Download,
+  Copy,
+  Check,
+  Printer,
+  RefreshCw,
+  Tag,
+  RotateCcw,
+  AlertCircle,
+  CheckCircle2,
+  Eraser,
+} from 'lucide-react'
 import { toast } from 'sonner'
+import { printDataUrlImage } from '@/lib/gen-barcode-utils'
+import {
+  GenSectionLabel,
+  GenStudioShell,
+  GenZoomControls,
+} from './gen/GenStudioPrimitives'
 
 interface WalmartLabelData {
   poNumber: string
@@ -51,6 +67,8 @@ function computeMod10CheckDigit(digits13: string): string {
 export function WalmartLabelGenerator() {
   const [data, setData] = useState<WalmartLabelData>(DEFAULT_LABEL)
   const [exporting, setExporting] = useState(false)
+  const [zoom, setZoom] = useState(0.9)
+  const [copiedImg, setCopiedImg] = useState(false)
   const labelRef = useRef<HTMLDivElement>(null)
 
   const update = <K extends keyof WalmartLabelData>(key: K, value: WalmartLabelData[K]) => {
@@ -142,6 +160,8 @@ export function WalmartLabelGenerator() {
       const res = await fetch(dataUrl)
       const blob = await res.blob()
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      setCopiedImg(true)
+      window.setTimeout(() => setCopiedImg(false), 1600)
       toast.success('Walmart label copied to clipboard')
     } catch (err) {
       toast.error('Failed to copy image', { description: String(err) })
@@ -158,29 +178,15 @@ export function WalmartLabelGenerator() {
     setExporting(true)
     try {
       const dataUrl = await renderPngDataUrl()
-      const win = window.open('', '_blank', 'width=720,height=800')
-      if (!win) {
+      const title = poClean
+        ? `Walmart Label — PO ${poClean}`
+        : itfDigits
+          ? `Walmart Label — ITF ${itfDigits}`
+          : 'Walmart Label'
+      const ok = printDataUrlImage(dataUrl, title)
+      if (!ok) {
         toast.error('Pop-up blocked — allow pop-ups or download PNG to print')
-        return
       }
-      win.document.write(`<!doctype html>
-<html>
-  <head>
-    <title>${poClean ? `Walmart Label — PO ${poClean}` : itfDigits ? `Walmart Label — ITF ${itfDigits}` : 'Walmart Label'}</title>
-    <style>
-      html, body { margin: 0; padding: 0; background: #fff; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
-      img { max-width: 92vw; max-height: 92vh; height: auto; }
-      @media print {
-        body { min-height: auto; }
-        img { max-width: 100%; max-height: 100%; }
-      }
-    </style>
-  </head>
-  <body>
-    <img src="${dataUrl}" onload="setTimeout(() => { window.print(); }, 150)" />
-  </body>
-</html>`)
-      win.document.close()
     } catch (err) {
       toast.error('Failed to open print preview', { description: String(err) })
     } finally {
@@ -189,269 +195,287 @@ export function WalmartLabelGenerator() {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(320px,430px)_1fr] h-full overflow-hidden">
-      {/* Left: Configuration Form */}
-      <div className="flex flex-col min-h-0 overflow-hidden">
-        <Card className="flex flex-1 flex-col overflow-hidden border-border/50 bg-gradient-to-br from-background via-background to-muted/20 shadow-sm">
-          <CardHeader className="shrink-0 pb-3 pt-4 px-5">
-            <div className="rounded-xl border border-border/50 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent px-4 py-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Tag className="h-3.5 w-3.5 text-primary" />
-                    Carton Shipping Label
-                  </div>
-                  <CardTitle className="text-lg">Walmart Label</CardTitle>
-                  <CardDescription className="text-xs leading-snug">
-                    Generate Walmart-style labels.
-                  </CardDescription>
-                </div>
-                <Badge variant="outline" className="shrink-0 rounded-full bg-background/70 font-mono text-[10px]">
-                  Code128 + ITF
-                </Badge>
-              </div>
+    <GenStudioShell
+      leftHeader={
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+              <Tag className="h-4 w-4" />
             </div>
-          </CardHeader>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold leading-tight">Walmart Label</h2>
+              <p className="text-[11px] text-muted-foreground">Carton shipping label studio</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleRandomize}
+              className="h-7 w-7"
+              title="Generate random valid values"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleReset}
+              className="h-7 w-7"
+              title="Reset to sample label"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleClear}
+              className="h-7 w-7 text-muted-foreground hover:text-destructive"
+              title="Clear all fields"
+            >
+              <Eraser className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      }
+      leftBody={
+        <>
+          {/* Barcodes section */}
+          <div className="space-y-3 rounded-xl border border-border/50 bg-muted/15 p-3">
+            <GenSectionLabel
+              title="Barcodes"
+              action={
+                <span className="font-mono text-[10px] text-muted-foreground">CODE128 + ITF</span>
+              }
+            />
 
-          <CardContent className="flex-1 overflow-y-auto space-y-3.5 px-5 pb-5 pt-0">
-            {/* Barcodes section */}
-            <div className="space-y-3 rounded-xl border border-border/50 bg-muted/20 p-3.5">
+            <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Barcodes
-                </span>
-                <div className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleRandomize}
-                    className="h-7 gap-1 px-2 text-xs"
-                    title="Generate random valid values"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Random
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleReset}
-                    className="h-7 gap-1 px-2 text-xs"
-                    title="Reset to sample label"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Sample
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleClear}
-                    className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
-                    title="Clear all fields"
-                  >
-                    <Eraser className="h-3.5 w-3.5" />
-                    Clear
-                  </Button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="wm-po" className="text-xs font-medium">
-                    PO# (Top Barcode — CODE128 &amp; PO Row)
-                  </Label>
-                  <span className="font-mono text-[10px] text-muted-foreground">CODE128</span>
-                </div>
-                <Input
-                  id="wm-po"
-                  value={data.poNumber}
-                  onChange={(e) => update('poNumber', e.target.value)}
-                  placeholder="Optional — e.g. 0869795258"
-                  className="h-9 font-mono text-sm"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="wm-itf" className="text-xs font-medium">
-                    GTIN / Carton Code (Second Barcode — ITF)
-                  </Label>
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    ITF ({itfDigits.length} digits)
-                  </span>
-                </div>
-                <Input
-                  id="wm-itf"
-                  value={data.itfNumber}
-                  onChange={(e) => update('itfNumber', e.target.value.replace(/\D/g, ''))}
-                  placeholder="Optional — e.g. 00884968531383"
-                  className="h-9 font-mono text-sm"
-                />
-                {itfHasError && (
-                  <p className="flex items-center gap-1 text-[11px] text-destructive">
-                    <AlertCircle className="h-3 w-3" /> ITF requires an even number of digits (e.g. 14 digits), or leave empty.
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Destination & Dept */}
-            <div className="space-y-3 rounded-xl border border-border/50 bg-muted/20 p-3.5">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Label Fields
-              </span>
-
-              <div className="grid grid-cols-[5.5rem_1fr] gap-2.5">
-                <div className="space-y-1">
-                  <Label htmlFor="wm-to-country" className="text-xs font-medium">
-                    TO:
-                  </Label>
-                  <Input
-                    id="wm-to-country"
-                    value={data.toCountry}
-                    onChange={(e) => update('toCountry', e.target.value.toUpperCase())}
-                    placeholder="US"
-                    className="h-9 font-mono text-sm uppercase"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="wm-to-code" className="text-xs font-medium">
-                    Facility / DC Code
-                  </Label>
-                  <Input
-                    id="wm-to-code"
-                    value={data.toCode}
-                    onChange={(e) => update('toCode', e.target.value)}
-                    placeholder="001734"
-                    className="h-9 font-mono text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-[7.5rem_1fr] gap-2.5">
-                <div className="space-y-1">
-                  <Label htmlFor="wm-dept" className="text-xs font-medium">
-                    DEPT #
-                  </Label>
-                  <Input
-                    id="wm-dept"
-                    value={data.deptNumber}
-                    onChange={(e) => update('deptNumber', e.target.value)}
-                    placeholder="00023"
-                    className="h-9 font-mono text-sm"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="wm-cat" className="text-xs font-medium">
-                    Category Badge
-                  </Label>
-                  <Input
-                    id="wm-cat"
-                    value={data.deptCategory}
-                    onChange={(e) => update('deptCategory', e.target.value.toUpperCase())}
-                    placeholder="APPAREL"
-                    className="h-9 font-mono text-sm uppercase"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <Label htmlFor="wm-item" className="text-xs font-medium">
-                    ITEM #
-                  </Label>
-                  <Input
-                    id="wm-item"
-                    value={data.itemNumber}
-                    onChange={(e) => update('itemNumber', e.target.value)}
-                    placeholder="0673388553"
-                    className="h-9 font-mono text-sm"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="wm-stk" className="text-xs font-medium">
-                    SUPPLIER STK
-                  </Label>
-                  <Input
-                    id="wm-stk"
-                    value={data.supplierStk}
-                    onChange={(e) => update('supplierStk', e.target.value.toUpperCase())}
-                    placeholder="AW35100139371B"
-                    className="h-9 font-mono text-sm uppercase"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Frame toggle */}
-            <div className="flex items-center justify-between rounded-xl border border-border/50 bg-muted/20 px-3.5 py-2.5">
-              <div>
-                <Label htmlFor="wm-border" className="text-xs font-medium cursor-pointer">
-                  Heavy black outer frame
+                <Label htmlFor="wm-po" className="text-xs font-medium">
+                  PO# (Top Barcode &amp; PO Row)
                 </Label>
-                <p className="text-[11px] text-muted-foreground">
-                  Matches the thick black border around the printed label.
-                </p>
+                <span className="font-mono text-[10px] text-muted-foreground">CODE128</span>
               </div>
-              <Switch
-                id="wm-border"
-                checked={data.blackBorder}
-                onCheckedChange={(v) => update('blackBorder', v)}
+              <Input
+                id="wm-po"
+                value={data.poNumber}
+                onChange={(e) => update('poNumber', e.target.value)}
+                placeholder="Optional — e.g. 0869795258"
+                className="h-8 font-mono text-xs bg-background"
               />
             </div>
-          </CardContent>
-        </Card>
-      </div>
 
-      {/* Right: Live Exact-Format Label Preview + Export */}
-      <div className="flex flex-col min-h-0 overflow-hidden">
-        <Card className="flex flex-1 flex-col overflow-hidden border-border/50 bg-gradient-to-br from-background via-background to-muted/20 shadow-sm">
-          <CardHeader className="pb-3 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-base">Live Label Preview</CardTitle>
-                <CardDescription className="text-xs">
-                  Scannable Code128 (top) + ITF (bottom) in exact Walmart carton format.
-                </CardDescription>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="wm-itf" className="text-xs font-medium">
+                  GTIN / Carton Code
+                </Label>
+                <span
+                  className={
+                    itfHasError
+                      ? 'font-mono text-[10px] font-semibold text-destructive'
+                      : 'font-mono text-[10px] text-muted-foreground'
+                  }
+                >
+                  ITF · {itfDigits.length} digits
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleCopyImage()}
-                  disabled={!canExport || exporting}
-                  className="h-8 gap-1.5 rounded-lg text-xs"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handlePrint()}
-                  disabled={!canExport || exporting}
-                  className="h-8 gap-1.5 rounded-lg text-xs"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Print
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void handleDownloadPng()}
-                  disabled={!canExport || exporting}
-                  className="h-8 gap-1.5 rounded-lg text-xs"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  PNG
-                </Button>
+              <Input
+                id="wm-itf"
+                value={data.itfNumber}
+                onChange={(e) => update('itfNumber', e.target.value.replace(/\D/g, ''))}
+                placeholder="Optional — e.g. 00884968531383"
+                className="h-8 font-mono text-xs bg-background"
+              />
+              {itfHasError && (
+                <p className="flex items-center gap-1 text-[11px] text-destructive">
+                  <AlertCircle className="h-3 w-3 shrink-0" />
+                  ITF requires an even number of digits (e.g. 14 digits), or leave empty.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Label Fields */}
+          <div className="space-y-3 rounded-xl border border-border/50 bg-muted/15 p-3">
+            <GenSectionLabel title="Label Fields" />
+
+            <div className="grid grid-cols-[5rem_1fr] gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="wm-to-country" className="text-xs font-medium">
+                  TO:
+                </Label>
+                <Input
+                  id="wm-to-country"
+                  value={data.toCountry}
+                  onChange={(e) => update('toCountry', e.target.value.toUpperCase())}
+                  placeholder="US"
+                  className="h-8 font-mono text-xs uppercase bg-background"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="wm-to-code" className="text-xs font-medium">
+                  Facility / DC Code
+                </Label>
+                <Input
+                  id="wm-to-code"
+                  value={data.toCode}
+                  onChange={(e) => update('toCode', e.target.value)}
+                  placeholder="001734"
+                  className="h-8 font-mono text-xs bg-background"
+                />
               </div>
             </div>
-          </CardHeader>
 
-          <CardContent className="flex flex-1 items-center justify-center overflow-auto bg-muted/20 p-6">
-            {/* Printable / Exportable Walmart Label Surface */}
+            <div className="grid grid-cols-[6.75rem_1fr] gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="wm-dept" className="text-xs font-medium">
+                  DEPT #
+                </Label>
+                <Input
+                  id="wm-dept"
+                  value={data.deptNumber}
+                  onChange={(e) => update('deptNumber', e.target.value)}
+                  placeholder="00023"
+                  className="h-8 font-mono text-xs bg-background"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="wm-cat" className="text-xs font-medium">
+                  Category Badge
+                </Label>
+                <Input
+                  id="wm-cat"
+                  value={data.deptCategory}
+                  onChange={(e) => update('deptCategory', e.target.value.toUpperCase())}
+                  placeholder="APPAREL"
+                  className="h-8 font-mono text-xs uppercase bg-background"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="wm-item" className="text-xs font-medium">
+                  ITEM #
+                </Label>
+                <Input
+                  id="wm-item"
+                  value={data.itemNumber}
+                  onChange={(e) => update('itemNumber', e.target.value)}
+                  placeholder="0673388553"
+                  className="h-8 font-mono text-xs bg-background"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="wm-stk" className="text-xs font-medium">
+                  SUPPLIER STK
+                </Label>
+                <Input
+                  id="wm-stk"
+                  value={data.supplierStk}
+                  onChange={(e) => update('supplierStk', e.target.value.toUpperCase())}
+                  placeholder="AW35100139371B"
+                  className="h-8 font-mono text-xs uppercase bg-background"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Frame toggle */}
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-border/50 bg-muted/15 px-3 py-2.5 cursor-pointer">
+            <div>
+              <span className="text-xs font-medium">Heavy black outer frame</span>
+              <p className="text-[10.5px] text-muted-foreground">
+                Matches the thick black border around printed carton labels.
+              </p>
+            </div>
+            <Switch
+              id="wm-border"
+              checked={data.blackBorder}
+              onCheckedChange={(v) => update('blackBorder', v)}
+              aria-label="Toggle heavy black outer frame"
+            />
+          </label>
+        </>
+      }
+      previewToolbarLeft={
+        <>
+          {canExport ? (
+            <Badge
+              variant="outline"
+              className="gap-1 rounded-full border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              Ready · Carton Format
+            </Badge>
+          ) : (
+            <Badge
+              variant="outline"
+              className="gap-1 rounded-full border-destructive/40 bg-destructive/10 text-destructive text-[11px]"
+            >
+              <AlertCircle className="h-3 w-3" />
+              ITF needs even digits
+            </Badge>
+          )}
+          <GenZoomControls
+            zoom={zoom}
+            onChangeZoom={setZoom}
+            min={0.4}
+            max={1.6}
+            step={0.1}
+          />
+        </>
+      }
+      previewToolbarRight={
+        <>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void handleCopyImage()}
+            disabled={!canExport || exporting}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+          >
+            {copiedImg ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedImg ? 'Copied' : 'Copy'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void handlePrint()}
+            disabled={!canExport || exporting}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Print
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void handleDownloadPng()}
+            disabled={!canExport || exporting}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+          >
+            <Download className="h-3.5 w-3.5" />
+            PNG
+          </Button>
+        </>
+      }
+      previewCanvas={
+        <div className="m-auto flex items-center justify-center p-8">
+          <div
+            style={{
+              transform: `scale(${zoom})`,
+              transformOrigin: 'center center',
+            }}
+            className="transition-transform duration-150"
+          >
+            {/* Printable / Exportable Walmart Label Surface (exact scannable format) */}
             <div
               ref={labelRef}
               style={{
@@ -794,9 +818,19 @@ export function WalmartLabelGenerator() {
                 </div>
               </div>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          </div>
+        </div>
+      }
+      previewFooter={
+        <>
+          <span>
+            Surface: {data.blackBorder ? '540px framed' : '468px borderless'} · 3× retina PNG export
+          </span>
+          <span className="font-mono">
+            PO {poClean || '—'} · ITF {itfDigits || '—'}
+          </span>
+        </>
+      }
+    />
   )
 }

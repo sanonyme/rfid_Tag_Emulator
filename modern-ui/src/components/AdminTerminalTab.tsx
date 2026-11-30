@@ -6,6 +6,7 @@ import { Button } from './ui/button'
 import { Terminal as TerminalIcon, Trash2, Power, Plus, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 
 interface AdminTerminalTabProps {
   /** When true, tab is visible - focus terminal */
@@ -172,6 +173,32 @@ export function AdminTerminalTab({ active }: AdminTerminalTabProps) {
       cleanupData?.()
       cleanupExit?.()
     }
+  }, [])
+
+  // Cross-tab "Open Terminal Here" from Files Tab (SSH + cd)
+  const activeTabIdRef = useRef<string | null>(activeTabIdResolved)
+  activeTabIdRef.current = activeTabIdResolved
+
+  useEffect(() => {
+    return crossTabBridge.onAction('open-terminal-ssh', (action) => {
+      if (!window.electronAPI?.shellWrite) return
+      let cmd = ''
+      if (action.host) {
+        const userPart = action.username ? `${action.username}@` : ''
+        const portPart = action.port && action.port !== 22 ? ` -p ${action.port}` : ''
+        const safeDir = action.remoteDir ? action.remoteDir.replace(/'/g, "'\\''") : ''
+        const dirPart = safeDir ? ` -t "cd '${safeDir}' && exec \\$SHELL -l"` : ''
+        cmd = `ssh ${userPart}${action.host}${portPart}${dirPart}\r`
+      } else if (action.localDir) {
+        cmd = `cd "${action.localDir.replace(/"/g, '\\"')}"\r`
+      }
+      if (!cmd) return
+      const targetId = activeTabIdRef.current
+      if (!targetId) return
+      window.setTimeout(() => {
+        window.electronAPI?.shellWrite?.(targetId, cmd)
+      }, 450)
+    })
   }, [])
 
   const handleAddTab = () => {

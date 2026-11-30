@@ -1,6 +1,9 @@
+import fs from 'fs'
+import net from 'net'
 import mysql from 'mysql2/promise'
 import type { Connection } from 'mysql2/promise'
 import pg from 'pg'
+import { Client as SshClient } from 'ssh2'
 import { applyQueryRowLimit, assertSafeSqlIdentifier, DB_QUERY_MAX_ROWS } from './db-sql-utils.js'
 import {
   type DbEngine,
@@ -17,16 +20,47 @@ import type {
 
 export type { DbEngine } from './db-engine.js'
 
+export interface DbSshTunnelOptions {
+  enabled?: boolean
+  sshHost: string
+  sshPort?: number
+  sshUser: string
+  sshPassword?: string
+  sshPrivateKeyPath?: string
+  sshPassphrase?: string
+}
+
 export type DbConnectOptions = {
   engine?: DbEngine
   database?: string
   ssl?: boolean
   port?: number
+  sessionId?: string
+  sshTunnel?: DbSshTunnelOptions
 }
+
+export interface DbSessionContext {
+  sessionId: string
+  engine: DbEngine
+  mysqlConn: Connection | null
+  pgClient: import('pg').Client | null
+  sshClient: SshClient | null
+  tunnelServer: net.Server | null
+  currentDatabase: string | null
+  pgDatabaseName: string | null
+  tableMetaCache: Map<string, TableMeta>
+  pgQueryTail: Promise<unknown>
+  hostLabel: string
+}
+
+let activeSessionId = 'default'
+const dbSessions = new Map<string, DbSessionContext>()
 
 let engine: DbEngine = 'mysql'
 let mysqlConn: Connection | null = null
 let pgClient: import('pg').Client | null = null
+let sshClient: SshClient | null = null
+let tunnelServer: net.Server | null = null
 /** MySQL: selected database. PostgreSQL: selected schema (search_path). */
 let currentDatabase: string | null = null
 /** Actual PostgreSQL database name we connected to. */
@@ -38,7 +72,127 @@ type TableMeta = {
   primaryKeys: string[]
   rowEstimate: number
 }
-const tableMetaCache = new Map<string, TableMeta>()
+let tableMetaCache = new Map<string, TableMeta>()
+
+function saveActiveToMap(): void {
+  const existing = dbSessions.get(activeSessionId)
+  if (existing) {
+    existing.engine = engine
+    existing.mysqlConn = mysqlConn
+    existing.pgClient = pgClient
+    existing.sshClient = sshClient
+    existing.tunnelServer = tunnelServer
+    existing.currentDatabase = currentDatabase
+    existing.pgDatabaseName = pgDatabaseName
+    existing.tableMetaCache = tableMetaCache
+    existing.pgQueryTail = pgQueryTail
+  }
+}
+
+function loadSessionPointers(ctx: DbSessionContext | null): void {
+  if (!ctx) {
+    engine = 'mysql'
+    mysqlConn = null
+    pgClient = null
+    sshClient = null
+    tunnelServer = null
+    currentDatabase = null
+    pgDatabaseName = null
+    tableMetaCache = new Map()
+    pgQueryTail = Promise.resolve()
+    return
+  }
+  activeSessionId = ctx.sessionId
+  engine = ctx.engine
+  mysqlConn = ctx.mysqlConn
+  pgClient = ctx.pgClient
+  sshClient = ctx.sshClient
+  tunnelServer = ctx.tunnelServer
+  currentDatabase = ctx.currentDatabase
+  pgDatabaseName = ctx.pgDatabaseName
+  tableMetaCache = ctx.tableMetaCache
+  pgQueryTail = ctx.pgQueryTail
+}
+
+export function dbSwitchSession(sessionId: string): { ok: true; connected: boolean; engine: DbEngine } {
+  saveActiveToMap()
+  activeSessionId = sessionId || 'default'
+  const ctx = dbSessions.get(activeSessionId) ?? null
+  loadSessionPointers(ctx)
+  return { ok: true, connected: isConnected(), engine }
+}
+
+export function getDbSessionContext(sessionId?: string): DbSessionContext | null {
+  saveActiveToMap()
+  const id = sessionId || activeSessionId
+  return dbSessions.get(id) ?? null
+}
+
+export function dbListActiveSessions(): Array<{ sessionId: string; engine: DbEngine; hostLabel: string }> {
+  saveActiveToMap()
+  return [...dbSessions.values()]
+    .filter((s) => s.mysqlConn !== null || s.pgClient !== null)
+    .map((s) => ({ sessionId: s.sessionId, engine: s.engine, hostLabel: s.hostLabel }))
+}
+
+async function openSshTunnel(
+  tunnel: DbSshTunnelOptions,
+  targetHost: string,
+  targetPort: number,
+): Promise<{ localPort: number; sshClient: SshClient; tunnelServer: net.Server }> {
+  const keyPath = tunnel.sshPrivateKeyPath?.trim()
+  let privateKey: Buffer | undefined
+  if (keyPath) {
+    privateKey = await fs.promises.readFile(keyPath)
+  }
+  const client = new SshClient()
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      try { client.end() } catch { /* ignore */ }
+      reject(new Error('SSH tunnel connection timed out'))
+    }, 15_000)
+    client.once('ready', () => { clearTimeout(timer); resolve() })
+    client.once('error', (err) => { clearTimeout(timer); reject(err) })
+    client.connect({
+      host: tunnel.sshHost.trim(),
+      port: tunnel.sshPort || 22,
+      username: tunnel.sshUser.trim(),
+      ...(privateKey
+        ? { privateKey, ...(tunnel.sshPassphrase ? { passphrase: tunnel.sshPassphrase } : {}) }
+        : { password: tunnel.sshPassword ?? '' }),
+      readyTimeout: 15_000,
+    })
+  })
+
+  const server = net.createServer((socket) => {
+    client.forwardOut(
+      socket.remoteAddress || '127.0.0.1',
+      socket.remotePort || 0,
+      targetHost,
+      targetPort,
+      (err, stream) => {
+        if (err) {
+          socket.destroy()
+          return
+        }
+        socket.pipe(stream).pipe(socket)
+        socket.on('error', () => stream.destroy())
+        stream.on('error', () => socket.destroy())
+      },
+    )
+  })
+
+  const localPort = await new Promise<number>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      if (addr && typeof addr === 'object') resolve(addr.port)
+      else reject(new Error('Failed to bind local SSH tunnel port'))
+    })
+  })
+
+  return { localPort, sshClient: client, tunnelServer: server }
+}
 
 function tableMetaKey(db: string, table: string): string {
   return `${db}\0${table}`
@@ -66,19 +220,57 @@ async function pgQuery(sql: string, params: any[] = []) {
   return run
 }
 
-async function closeAllConnections(): Promise<void> {
-  if (mysqlConn) {
-    await mysqlConn.end().catch(() => {})
-    mysqlConn = null
+async function closeSessionContext(ctx: DbSessionContext): Promise<void> {
+  if (ctx.mysqlConn) {
+    await ctx.mysqlConn.end().catch(() => {})
+    ctx.mysqlConn = null
   }
-  if (pgClient) {
-    await pgClient.end().catch(() => {})
-    pgClient = null
+  if (ctx.pgClient) {
+    await ctx.pgClient.end().catch(() => {})
+    ctx.pgClient = null
   }
-  pgQueryTail = Promise.resolve()
-  currentDatabase = null
-  pgDatabaseName = null
-  tableMetaCache.clear()
+  if (ctx.tunnelServer) {
+    await new Promise<void>((r) => ctx.tunnelServer!.close(() => r())).catch(() => {})
+    ctx.tunnelServer = null
+  }
+  if (ctx.sshClient) {
+    try { ctx.sshClient.end() } catch { /* ignore */ }
+    ctx.sshClient = null
+  }
+  ctx.pgQueryTail = Promise.resolve()
+  ctx.currentDatabase = null
+  ctx.pgDatabaseName = null
+  ctx.tableMetaCache.clear()
+}
+
+async function closeAllConnections(targetSessionId?: string): Promise<void> {
+  saveActiveToMap()
+  const id = targetSessionId ?? activeSessionId
+  const existing = dbSessions.get(id)
+  if (existing) {
+    dbSessions.delete(id)
+    await closeSessionContext(existing)
+  } else if (id === activeSessionId) {
+    if (mysqlConn) {
+      await mysqlConn.end().catch(() => {})
+      mysqlConn = null
+    }
+    if (pgClient) {
+      await pgClient.end().catch(() => {})
+      pgClient = null
+    }
+    if (tunnelServer) {
+      await new Promise<void>((r) => tunnelServer!.close(() => r())).catch(() => {})
+      tunnelServer = null
+    }
+    if (sshClient) {
+      try { sshClient.end() } catch { /* ignore */ }
+      sshClient = null
+    }
+  }
+  if (id === activeSessionId) {
+    loadSessionPointers(null)
+  }
 }
 
 async function execQuery(
@@ -250,7 +442,14 @@ export interface ColumnInfo {
 function parseConnectArgs(
   portOrOptions?: number | DbConnectOptions,
   maybeOptions?: DbConnectOptions,
-): { engine: DbEngine; port?: number; database?: string; ssl: boolean } {
+): {
+  engine: DbEngine
+  port?: number
+  database?: string
+  ssl: boolean
+  sessionId: string
+  sshTunnel?: DbSshTunnelOptions
+} {
   let options: DbConnectOptions = {}
   let port: number | undefined
 
@@ -268,6 +467,8 @@ function parseConnectArgs(
     port: port ?? options.port,
     database: options.database,
     ssl: Boolean(options.ssl),
+    sessionId: options.sessionId?.trim() || activeSessionId || 'default',
+    sshTunnel: options.sshTunnel?.enabled && options.sshTunnel.sshHost?.trim() ? options.sshTunnel : undefined,
   }
 }
 
@@ -277,20 +478,33 @@ export async function dbConnect(
   password: string,
   portOrOptions?: number | DbConnectOptions,
   maybeOptions?: DbConnectOptions,
-): Promise<{ ok: true; databases: string[]; engine: DbEngine } | { ok: false; error: string }> {
+): Promise<{ ok: true; databases: string[]; engine: DbEngine; sessionId: string } | { ok: false; error: string }> {
+  const parsed = parseConnectArgs(portOrOptions, maybeOptions)
+  const targetSid = parsed.sessionId
   try {
-    await closeAllConnections()
+    saveActiveToMap()
+    activeSessionId = targetSid
+    await closeAllConnections(targetSid)
 
-    const parsed = parseConnectArgs(portOrOptions, maybeOptions)
     engine = parsed.engine
     const resolvedPort = resolveDbPort(engine, parsed.port)
+    let connectHost = host
+    let connectPort = resolvedPort
+
+    if (parsed.sshTunnel) {
+      const tun = await openSshTunnel(parsed.sshTunnel, host, resolvedPort)
+      sshClient = tun.sshClient
+      tunnelServer = tun.tunnelServer
+      connectHost = '127.0.0.1'
+      connectPort = tun.localPort
+    }
 
     if (engine === 'postgres') {
       const dbName = parsed.database?.trim() || 'postgres'
       pgDatabaseName = dbName
       pgClient = new pg.Client({
-        host,
-        port: resolvedPort,
+        host: connectHost,
+        port: connectPort,
         user,
         password,
         database: dbName,
@@ -300,8 +514,8 @@ export async function dbConnect(
       await pgClient.connect()
     } else {
       mysqlConn = await mysql.createConnection({
-        host,
-        port: resolvedPort,
+        host: connectHost,
+        port: connectPort,
         user,
         password,
         connectTimeout: 10000,
@@ -310,18 +524,31 @@ export async function dbConnect(
       })
     }
 
+    dbSessions.set(targetSid, {
+      sessionId: targetSid,
+      engine,
+      mysqlConn,
+      pgClient,
+      sshClient,
+      tunnelServer,
+      currentDatabase,
+      pgDatabaseName,
+      tableMetaCache,
+      pgQueryTail,
+      hostLabel: `${host}:${resolvedPort}`,
+    })
+
     const databases = await listSchemasOrDatabases()
-    return { ok: true, databases, engine }
+    return { ok: true, databases, engine, sessionId: targetSid }
   } catch (err: any) {
-    await closeAllConnections()
+    await closeAllConnections(targetSid)
     engine = 'mysql'
     return { ok: false, error: err.message || 'Connection failed' }
   }
 }
 
-export async function dbDisconnect(): Promise<void> {
-  await closeAllConnections()
-  engine = 'mysql'
+export async function dbDisconnect(sessionId?: string): Promise<void> {
+  await closeAllConnections(sessionId)
 }
 
 /** List databases on the existing connection (no reconnect). */

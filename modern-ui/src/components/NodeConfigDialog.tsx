@@ -15,10 +15,12 @@ import { Textarea } from './ui/textarea'
 import { Slider } from './ui/slider'
 import { ScrollArea } from './ui/scroll-area'
 import { toast } from 'sonner'
-import { Clock, ScanLine, Radio, Smartphone, Terminal, ChevronsUpDown, Check, RefreshCw, Box, Workflow, Variable, Database, FileCode2, GitBranch, FileText, Globe, Server, Network, Code2, ShieldCheck, Timer, Repeat, Ban, Sparkles, StickyNote, Wand2, Bell, Repeat2, Split, Shuffle, Plus, Trash2, Settings2, FolderOpen, Save, ListOrdered, Activity, Wifi, Send, Table, Lock, Calendar, Clipboard, ExternalLink, MessageSquare, Share2, Pin, PinOff, Bot, KeyRound, Hourglass, Volume2, GitCompare, Pause, Cpu, Container, Camera, FileSpreadsheet, Archive, Mail, Layers } from 'lucide-react'
+import { Clock, ScanLine, Radio, Smartphone, Terminal, ChevronsUpDown, Check, RefreshCw, Box, Workflow, Variable, Database, FileCode2, GitBranch, FileText, Globe, Server, Network, Code2, ShieldCheck, Timer, Repeat, Ban, Sparkles, StickyNote, Wand2, Bell, Repeat2, Split, Shuffle, Plus, Trash2, Settings2, FolderOpen, Save, ListOrdered, Activity, Wifi, Send, Table, Lock, Calendar, Clipboard, ExternalLink, MessageSquare, Share2, Pin, PinOff, Bot, KeyRound, Hourglass, Volume2, GitCompare, Pause, Cpu, Container, Camera, FileSpreadsheet, Archive, Mail, Layers, Zap, Webhook, FolderSearch, Scissors, Filter, ArrowUpDown, Sigma, Fingerprint, GitMerge, HardDriveUpload, Cloud, Play, Copy } from 'lucide-react'
 import { EdgeBlockNodeConfig, EdgeProcessNodeConfig } from './EdgeAutomationNodeConfig'
 import { PowerNodeConfigFields } from './automation/PowerNodeConfigFields'
 import { CustomCodeConfigFields } from './automation/CustomCodeConfigFields'
+import { CredentialPickerBanner, NewNodesConfigFields } from './automation/NewNodesConfigFields'
+import { JsonTree } from './automation/JsonTree'
 import {
   Select,
   SelectContent,
@@ -57,6 +59,16 @@ interface NodeConfigDialogProps {
   currentSequenceId?: string | null
   /** Env var & secret keys (e.g. env.FOO, secret.BAR) for {{ autocomplete */
   vaultVarNames?: string[]
+  /** n8n 3-Pane Editor props */
+  upstreamIo?: Record<string, string>
+  currentNodeIo?: {
+    input?: Record<string, string>
+    output?: Record<string, string>
+    error?: string
+    durationMs?: number
+  }
+  runtimeVars?: Record<string, string>
+  onTestStep?: (stepId: string) => void
 }
 
 const STEP_TYPE_STYLES: Record<ActionType, { border: string; bg: string; icon: string }> = {
@@ -119,9 +131,22 @@ const STEP_TYPE_STYLES: Record<ActionType, { border: string; bg: string; icon: s
   MQTT: { border: 'border-purple-400/40', bg: 'bg-purple-400/10', icon: 'text-purple-400' },
   REDIS: { border: 'border-red-400/40', bg: 'bg-red-400/10', icon: 'text-red-400' },
   KAFKA: { border: 'border-slate-400/40', bg: 'bg-slate-400/10', icon: 'text-slate-400' },
+  TRIGGER_MANUAL: { border: 'border-amber-400/50', bg: 'bg-amber-400/15', icon: 'text-amber-500' },
+  TRIGGER_CRON: { border: 'border-emerald-400/50', bg: 'bg-emerald-400/15', icon: 'text-emerald-500' },
+  TRIGGER_WEBHOOK: { border: 'border-violet-400/50', bg: 'bg-violet-400/15', icon: 'text-violet-500' },
+  TRIGGER_FILE_WATCH: { border: 'border-sky-400/50', bg: 'bg-sky-400/15', icon: 'text-sky-500' },
+  DATA_SPLIT: { border: 'border-teal-400/40', bg: 'bg-teal-400/10', icon: 'text-teal-500' },
+  DATA_FILTER: { border: 'border-cyan-400/40', bg: 'bg-cyan-400/10', icon: 'text-cyan-500' },
+  DATA_SORT: { border: 'border-sky-400/40', bg: 'bg-sky-400/10', icon: 'text-sky-500' },
+  DATA_AGGREGATE: { border: 'border-indigo-400/40', bg: 'bg-indigo-400/10', icon: 'text-indigo-500' },
+  DATA_DEDUPLICATE: { border: 'border-amber-400/40', bg: 'bg-amber-400/10', icon: 'text-amber-500' },
+  DATA_MERGE: { border: 'border-fuchsia-400/40', bg: 'bg-fuchsia-400/10', icon: 'text-fuchsia-500' },
+  SFTP_TRANSFER: { border: 'border-emerald-400/40', bg: 'bg-emerald-400/10', icon: 'text-emerald-500' },
+  S3_OBJECT: { border: 'border-orange-400/40', bg: 'bg-orange-400/10', icon: 'text-orange-500' },
 }
 
-export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenChange, step: savedStep, onSave, onSaveParams, host, alePort, customPort, fixedTabDelay, handheldTabDelay, sequences, currentSequenceId, vaultVarNames }: NodeConfigDialogProps) {
+export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenChange, step: savedStep, onSave, onSaveParams, host, alePort, customPort, fixedTabDelay, handheldTabDelay, sequences, currentSequenceId, vaultVarNames, upstreamIo, currentNodeIo, runtimeVars, onTestStep }: NodeConfigDialogProps) {
+  const [threePane, setThreePane] = useState(true)
   const [logicalDevices, setLogicalDevices] = useState<LogicalDevice[]>([])
   const [isLoadingDevices, setIsLoadingDevices] = useState(false)
   // Settings section stays open once the user expands it (or when the node
@@ -317,79 +342,175 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
     patchParams({ uid: '' })
   }
 
+  const inputEntries = Object.entries({ ...(runtimeVars ?? {}), ...(upstreamIo ?? {}) })
+  const outputEntries = Object.entries(currentNodeIo?.output ?? {})
+  const showThreePane = threePane && Boolean(onTestStep || inputEntries.length > 0 || outputEntries.length > 0)
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
+      <DialogContent
+        className={
+          showThreePane
+            ? 'max-w-[96vw] xl:max-w-[1320px] max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden'
+            : 'max-w-2xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden'
+        }
+      >
         <DialogHeader className="px-6 pt-5 pb-3.5 pr-14 border-b border-border/50 shrink-0">
-          <DialogTitle className="flex items-center gap-2">
-            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium ${style.border} ${style.bg} ${style.icon}`}>
-              {step.type === 'DELAY' && <Clock className="h-3 w-3" />}
-              {step.type === 'OCR' && <ScanLine className="h-3 w-3" />}
-              {step.type === 'FIXED_TAG' && <Radio className="h-3 w-3" />}
-              {step.type === 'HANDHELD_TAG' && <Smartphone className="h-3 w-3" />}
-              {step.type === 'CUSTOM_MESSAGE' && <Terminal className="h-3 w-3" />}
-              {step.type === 'EDGE_BLOCK' && <Box className="h-3 w-3" />}
-              {step.type === 'EDGE_PROCESS' && <Workflow className="h-3 w-3" />}
-              {step.type === 'SET_VARIABLE' && <Variable className="h-3 w-3" />}
-              {step.type === 'DB_QUERY' && <Database className="h-3 w-3" />}
-              {step.type === 'DB_EXEC' && <Server className="h-3 w-3" />}
-              {step.type === 'RUN_SCRIPT' && <FileCode2 className="h-3 w-3" />}
-              {step.type === 'HTTP_REQUEST' && <Globe className="h-3 w-3" />}
-              {step.type === 'CALL_SEQUENCE' && <Network className="h-3 w-3" />}
-              {step.type === 'CODE' && <Code2 className="h-3 w-3" />}
-              {step.type === 'CONDITION' && <GitBranch className="h-3 w-3" />}
-              {step.type === 'ASSERT' && <ShieldCheck className="h-3 w-3" />}
-              {step.type === 'WAIT_UNTIL' && <Timer className="h-3 w-3" />}
-              {step.type === 'FOR_EACH' && <Repeat className="h-3 w-3" />}
-              {step.type === 'STOP' && <Ban className="h-3 w-3" />}
-              {step.type === 'GENERATE' && <Sparkles className="h-3 w-3" />}
-              {step.type === 'COMMENT' && <StickyNote className="h-3 w-3" />}
-              {step.type === 'LOG' && <FileText className="h-3 w-3" />}
-              {step.type === 'TRANSFORM' && <Wand2 className="h-3 w-3" />}
-              {step.type === 'NOTIFY' && <Bell className="h-3 w-3" />}
-              {step.type === 'LOOP_N' && <Repeat2 className="h-3 w-3" />}
-              {step.type === 'SWITCH' && <Split className="h-3 w-3" />}
-              {step.type === 'RANDOM' && <Shuffle className="h-3 w-3" />}
-              {step.type === 'FILE_READ' && <FolderOpen className="h-3 w-3" />}
-              {step.type === 'FILE_WRITE' && <Save className="h-3 w-3" />}
-              {step.type === 'FILE_LIST' && <ListOrdered className="h-3 w-3" />}
-              {step.type === 'SSH_EXEC' && <Terminal className="h-3 w-3" />}
-              {step.type === 'PING_PORT' && <Activity className="h-3 w-3" />}
-              {step.type === 'WEBSOCKET' && <Wifi className="h-3 w-3" />}
-              {step.type === 'WEBHOOK_SEND' && <Send className="h-3 w-3" />}
-              {step.type === 'CSV_JSON' && <Table className="h-3 w-3" />}
-              {step.type === 'CRYPTO_HASH' && <Lock className="h-3 w-3" />}
-              {step.type === 'DATETIME' && <Calendar className="h-3 w-3" />}
-              {step.type === 'CLIPBOARD' && <Clipboard className="h-3 w-3" />}
-              {step.type === 'OPEN_APP' && <ExternalLink className="h-3 w-3" />}
-              {step.type === 'PROMPT_INPUT' && <MessageSquare className="h-3 w-3" />}
-              {step.type === 'PARALLEL_BRANCH' && <Share2 className="h-3 w-3" />}
-              {step.type === 'KV_STORE' && <KeyRound className="h-3 w-3" />}
-              {step.type === 'RATE_LIMIT' && <Hourglass className="h-3 w-3" />}
-              {step.type === 'WAIT_EVENT' && <Pause className="h-3 w-3" />}
-              {step.type === 'SPEAK' && <Volume2 className="h-3 w-3" />}
-              {step.type === 'COMPARE' && <GitCompare className="h-3 w-3" />}
-              {step.type === 'AI_PROMPT' && <Bot className="h-3 w-3" />}
-              {step.type === 'REPORT' && <FileText className="h-3 w-3" />}
-              {step.type === 'SYSTEM_INFO' && <Cpu className="h-3 w-3" />}
-              {step.type === 'GIT' && <GitBranch className="h-3 w-3" />}
-              {step.type === 'DOCKER' && <Container className="h-3 w-3" />}
-              {step.type === 'SCREENSHOT' && <Camera className="h-3 w-3" />}
-              {step.type === 'BROWSER' && <Globe className="h-3 w-3" />}
-              {step.type === 'SPREADSHEET' && <FileSpreadsheet className="h-3 w-3" />}
-              {step.type === 'ARCHIVE' && <Archive className="h-3 w-3" />}
-              {step.type === 'EMAIL' && <Mail className="h-3 w-3" />}
-              {step.type === 'MQTT' && <Radio className="h-3 w-3" />}
-              {step.type === 'REDIS' && <Database className="h-3 w-3" />}
-              {step.type === 'KAFKA' && <Layers className="h-3 w-3" />}
-              {step.type === 'CUSTOM_MESSAGE' ? 'TCP' : step.type}
-            </span>
-            {step.name}
-          </DialogTitle>
+          <div className="flex items-center justify-between gap-2">
+            <DialogTitle className="flex items-center gap-2">
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium ${style.border} ${style.bg} ${style.icon}`}>
+                {step.type === 'DELAY' && <Clock className="h-3 w-3" />}
+                {step.type === 'OCR' && <ScanLine className="h-3 w-3" />}
+                {step.type === 'FIXED_TAG' && <Radio className="h-3 w-3" />}
+                {step.type === 'HANDHELD_TAG' && <Smartphone className="h-3 w-3" />}
+                {step.type === 'CUSTOM_MESSAGE' && <Terminal className="h-3 w-3" />}
+                {step.type === 'EDGE_BLOCK' && <Box className="h-3 w-3" />}
+                {step.type === 'EDGE_PROCESS' && <Workflow className="h-3 w-3" />}
+                {step.type === 'SET_VARIABLE' && <Variable className="h-3 w-3" />}
+                {step.type === 'DB_QUERY' && <Database className="h-3 w-3" />}
+                {step.type === 'DB_EXEC' && <Server className="h-3 w-3" />}
+                {step.type === 'RUN_SCRIPT' && <FileCode2 className="h-3 w-3" />}
+                {step.type === 'HTTP_REQUEST' && <Globe className="h-3 w-3" />}
+                {step.type === 'CALL_SEQUENCE' && <Network className="h-3 w-3" />}
+                {step.type === 'CODE' && <Code2 className="h-3 w-3" />}
+                {step.type === 'CONDITION' && <GitBranch className="h-3 w-3" />}
+                {step.type === 'ASSERT' && <ShieldCheck className="h-3 w-3" />}
+                {step.type === 'WAIT_UNTIL' && <Timer className="h-3 w-3" />}
+                {step.type === 'FOR_EACH' && <Repeat className="h-3 w-3" />}
+                {step.type === 'STOP' && <Ban className="h-3 w-3" />}
+                {step.type === 'GENERATE' && <Sparkles className="h-3 w-3" />}
+                {step.type === 'COMMENT' && <StickyNote className="h-3 w-3" />}
+                {step.type === 'LOG' && <FileText className="h-3 w-3" />}
+                {step.type === 'TRANSFORM' && <Wand2 className="h-3 w-3" />}
+                {step.type === 'NOTIFY' && <Bell className="h-3 w-3" />}
+                {step.type === 'LOOP_N' && <Repeat2 className="h-3 w-3" />}
+                {step.type === 'SWITCH' && <Split className="h-3 w-3" />}
+                {step.type === 'RANDOM' && <Shuffle className="h-3 w-3" />}
+                {step.type === 'FILE_READ' && <FolderOpen className="h-3 w-3" />}
+                {step.type === 'FILE_WRITE' && <Save className="h-3 w-3" />}
+                {step.type === 'FILE_LIST' && <ListOrdered className="h-3 w-3" />}
+                {step.type === 'SSH_EXEC' && <Terminal className="h-3 w-3" />}
+                {step.type === 'PING_PORT' && <Activity className="h-3 w-3" />}
+                {step.type === 'WEBSOCKET' && <Wifi className="h-3 w-3" />}
+                {step.type === 'WEBHOOK_SEND' && <Send className="h-3 w-3" />}
+                {step.type === 'CSV_JSON' && <Table className="h-3 w-3" />}
+                {step.type === 'CRYPTO_HASH' && <Lock className="h-3 w-3" />}
+                {step.type === 'DATETIME' && <Calendar className="h-3 w-3" />}
+                {step.type === 'CLIPBOARD' && <Clipboard className="h-3 w-3" />}
+                {step.type === 'OPEN_APP' && <ExternalLink className="h-3 w-3" />}
+                {step.type === 'PROMPT_INPUT' && <MessageSquare className="h-3 w-3" />}
+                {step.type === 'PARALLEL_BRANCH' && <Share2 className="h-3 w-3" />}
+                {step.type === 'KV_STORE' && <KeyRound className="h-3 w-3" />}
+                {step.type === 'RATE_LIMIT' && <Hourglass className="h-3 w-3" />}
+                {step.type === 'WAIT_EVENT' && <Pause className="h-3 w-3" />}
+                {step.type === 'SPEAK' && <Volume2 className="h-3 w-3" />}
+                {step.type === 'COMPARE' && <GitCompare className="h-3 w-3" />}
+                {step.type === 'AI_PROMPT' && <Bot className="h-3 w-3" />}
+                {step.type === 'REPORT' && <FileText className="h-3 w-3" />}
+                {step.type === 'SYSTEM_INFO' && <Cpu className="h-3 w-3" />}
+                {step.type === 'GIT' && <GitBranch className="h-3 w-3" />}
+                {step.type === 'DOCKER' && <Container className="h-3 w-3" />}
+                {step.type === 'SCREENSHOT' && <Camera className="h-3 w-3" />}
+                {step.type === 'BROWSER' && <Globe className="h-3 w-3" />}
+                {step.type === 'SPREADSHEET' && <FileSpreadsheet className="h-3 w-3" />}
+                {step.type === 'ARCHIVE' && <Archive className="h-3 w-3" />}
+                {step.type === 'EMAIL' && <Mail className="h-3 w-3" />}
+                {step.type === 'MQTT' && <Radio className="h-3 w-3" />}
+                {step.type === 'REDIS' && <Database className="h-3 w-3" />}
+                {step.type === 'KAFKA' && <Layers className="h-3 w-3" />}
+                {step.type === 'TRIGGER_MANUAL' && <Zap className="h-3 w-3" />}
+                {step.type === 'TRIGGER_CRON' && <Clock className="h-3 w-3" />}
+                {step.type === 'TRIGGER_WEBHOOK' && <Webhook className="h-3 w-3" />}
+                {step.type === 'TRIGGER_FILE_WATCH' && <FolderSearch className="h-3 w-3" />}
+                {step.type === 'DATA_SPLIT' && <Scissors className="h-3 w-3" />}
+                {step.type === 'DATA_FILTER' && <Filter className="h-3 w-3" />}
+                {step.type === 'DATA_SORT' && <ArrowUpDown className="h-3 w-3" />}
+                {step.type === 'DATA_AGGREGATE' && <Sigma className="h-3 w-3" />}
+                {step.type === 'DATA_DEDUPLICATE' && <Fingerprint className="h-3 w-3" />}
+                {step.type === 'DATA_MERGE' && <GitMerge className="h-3 w-3" />}
+                {step.type === 'SFTP_TRANSFER' && <HardDriveUpload className="h-3 w-3" />}
+                {step.type === 'S3_OBJECT' && <Cloud className="h-3 w-3" />}
+                {step.type === 'CUSTOM_MESSAGE' ? 'TCP' : step.type}
+              </span>
+              {step.name}
+            </DialogTitle>
+            <div className="flex items-center gap-1.5">
+              {onTestStep && step.type !== 'COMMENT' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 gap-1.5 px-2.5 text-xs text-emerald-600 dark:text-emerald-400"
+                  onClick={() => {
+                    flushDraft()
+                    onTestStep(step.id)
+                  }}
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  Test Step
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2 text-[11px]"
+                onClick={() => setThreePane((v) => !v)}
+                title="Toggle n8n 3-Pane Input | Parameters | Output view"
+              >
+                <Layers className="h-3 w-3" />
+                {showThreePane ? 'Compact' : '3-Pane'}
+              </Button>
+            </div>
+          </div>
           <DialogDescription>Configure this node's parameters</DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-4 space-y-6">
+        <div className={showThreePane ? 'flex flex-1 min-h-0 overflow-hidden' : 'flex flex-1 min-h-0 overflow-hidden'}>
+          {/* LEFT PANE: INPUT (Upstream outputs + runtime vars as clickable {{expr}} pills) */}
+          {showThreePane && (
+            <div className="hidden lg:flex w-72 shrink-0 flex-col border-r border-border/50 bg-muted/15">
+              <div className="flex items-center justify-between border-b border-border/40 px-3.5 py-2">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Input ({inputEntries.length})
+                </span>
+                <span className="text-[10px] text-muted-foreground">Click to copy expr</span>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-1.5 text-xs">
+                {inputEntries.length === 0 ? (
+                  <p className="py-6 text-center text-[11px] text-muted-foreground">
+                    Run upstream nodes to inspect live input variables here.
+                  </p>
+                ) : (
+                  inputEntries.map(([k, v]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(`{{${k}}}`)
+                        toast.success(`Copied {{${k}}}`)
+                      }}
+                      className="group w-full rounded-lg border border-border/50 bg-background/80 p-2 text-left hover:border-primary/50 transition-colors"
+                      title={`Click to copy {{${k}}}`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-mono text-[11px] font-semibold text-primary truncate">
+                          {`{{${k}}}`}
+                        </span>
+                        <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
+                        {v}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* CENTER PANE: PARAMETERS */}
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain px-6 py-4 space-y-6">
           <div className="space-y-2">
             <Label>Step Name</Label>
             <Input
@@ -398,6 +519,18 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
               className="h-10"
             />
           </div>
+
+          <CredentialPickerBanner
+            type={step.type}
+            credentialId={step.params.credentialId}
+            onChangeCredentialId={(id) => patchParams({ credentialId: id || undefined })}
+          />
+
+          <NewNodesConfigFields
+            type={step.type}
+            params={step.params}
+            setParam={(k, v) => patchParams({ [k]: v })}
+          />
 
           {step.type === 'DELAY' && (
             <div className="rounded-xl border border-border/50 bg-muted/10 p-4 space-y-3">
@@ -3071,6 +3204,91 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
               </details>
             )
           })()}
+          </div>
+
+          {/* RIGHT PANE: OUTPUT (Live node output JSON tree + error banner) */}
+          {showThreePane && (
+            <div className="hidden lg:flex w-80 shrink-0 flex-col border-l border-border/50 bg-muted/15">
+              <div className="flex items-center justify-between border-b border-border/40 px-3.5 py-2">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Output ({outputEntries.length})
+                </span>
+                {currentNodeIo?.durationMs !== undefined && (
+                  <span className="font-mono text-[10px] text-muted-foreground">
+                    {currentNodeIo.durationMs}ms
+                  </span>
+                )}
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
+                {currentNodeIo?.error && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 font-mono text-[11px] text-destructive">
+                    {currentNodeIo.error}
+                  </div>
+                )}
+                {outputEntries.length === 0 ? (
+                  <div className="py-8 text-center space-y-2 text-[11px] text-muted-foreground">
+                    <p>No output captured yet for this node.</p>
+                    {onTestStep && step.type !== 'COMMENT' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1.5 text-xs"
+                        onClick={() => {
+                          flushDraft()
+                          onTestStep(step.id)
+                        }}
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Test Step Now
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  outputEntries.map(([k, v]) => {
+                    let parsed: unknown = null
+                    const trimmed = v.trim()
+                    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+                      try {
+                        parsed = JSON.parse(trimmed)
+                      } catch {
+                        parsed = null
+                      }
+                    }
+                    return (
+                      <div key={k} className="rounded-lg border border-border/50 bg-background/85 p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-semibold text-primary truncate">
+                            {k}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(v)
+                              toast.success(`Copied ${k}`)
+                            }}
+                            className="text-muted-foreground hover:text-foreground"
+                            title="Copy value"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
+                        {parsed !== null && typeof parsed === 'object' ? (
+                          <div className="max-h-56 overflow-auto pt-0.5">
+                            <JsonTree data={parsed as Record<string, unknown> | unknown[]} />
+                          </div>
+                        ) : (
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[10.5px] text-foreground/85">
+                            {v}
+                          </pre>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <DialogFooter className="px-6 py-3.5 border-t border-border/50 shrink-0">

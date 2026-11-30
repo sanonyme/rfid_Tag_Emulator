@@ -1,51 +1,60 @@
-import { useRef, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useRef, useState, useMemo, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   Download,
   Copy,
+  Check,
   Link2,
   QrCode,
-  Sparkles,
   Wifi,
   User,
   AlignLeft,
+  Mail,
+  Braces,
+  Printer,
+  FileCode2,
+  Eraser,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Label } from './ui/label'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import { Switch } from './ui/switch'
 import { Slider } from './ui/slider'
 import { Badge } from './ui/badge'
-import { Reveal } from './Reveal'
 import { cn } from '@/lib/utils'
 import {
-  indicatorSpring,
-  prefersReducedMotion,
-  SLIDE_TAB_ATTR,
-  SlidingHighlight,
-  useSlidingIndicator,
-} from '@/lib/motion'
+  composeSvgsToCanvas,
+  composeSvgsToStandaloneSvg,
+  printDataUrlImage,
+  svgToPngBlob,
+} from '@/lib/gen-barcode-utils'
+import {
+  GenColorControls,
+  GenSectionLabel,
+  GenStudioShell,
+  GenZoomControls,
+} from './gen/GenStudioPrimitives'
 
 type ErrorLevel = 'L' | 'M' | 'Q' | 'H'
 
 const ERROR_LEVELS: { value: ErrorLevel; label: string; hint: string }[] = [
-  { value: 'L', label: 'Low', hint: '7%' },
-  { value: 'M', label: 'Med', hint: '15%' },
+  { value: 'L', label: 'L', hint: '7%' },
+  { value: 'M', label: 'M', hint: '15%' },
   { value: 'Q', label: 'Q', hint: '25%' },
-  { value: 'H', label: 'High', hint: '30%' },
+  { value: 'H', label: 'H', hint: '30%' },
 ]
 
 const QUICK_PRESETS = [
-  { id: 'url', label: 'URL', icon: Link2, value: 'https://' },
-  { id: 'text', label: 'Text', icon: AlignLeft, value: 'Hello world' },
+  { id: 'url', label: 'URL', icon: Link2, value: 'https://example.com' },
+  { id: 'text', label: 'Text', icon: AlignLeft, value: 'ZEUS RFID Asset #1042' },
   {
     id: 'wifi',
-    label: 'Wi‑Fi',
+    label: 'Wi-Fi',
     icon: Wifi,
-    value: 'WIFI:T:WPA;S:NetworkName;P:password;;',
+    value: 'WIFI:T:WPA;S:WarehouseNet;P:password123;;',
   },
   {
     id: 'vcard',
@@ -53,76 +62,136 @@ const QUICK_PRESETS = [
     icon: User,
     value: 'BEGIN:VCARD\nVERSION:3.0\nFN:Jane Doe\nTEL:+1234567890\nEND:VCARD',
   },
+  {
+    id: 'email',
+    label: 'Email',
+    icon: Mail,
+    value: 'mailto:ops@example.com?subject=RFID%20Scan',
+  },
+  {
+    id: 'json',
+    label: 'JSON',
+    icon: Braces,
+    value: '{"id":"BOX-1001","qty":24,"loc":"DOCK-A"}',
+  },
 ] as const
 
-function exportQrPng(svg: SVGSVGElement, padding = 24): Promise<Blob | null> {
-  return new Promise((resolve) => {
-    const svgData = new XMLSerializer().serializeToString(svg)
-    const img = new Image()
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = img.width + padding * 2
-      canvas.height = img.height + padding * 2
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        resolve(null)
-        return
-      }
-      ctx.fillStyle = 'white'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(img, padding, padding)
-      canvas.toBlob((blob) => resolve(blob), 'image/png')
+const MAX_QR_BYTES = 2953
+
+function detectPayloadKind(text: string): string {
+  if (!text) return 'Empty'
+  if (/^https?:\/\//i.test(text)) return 'URL'
+  if (/^WIFI:/i.test(text)) return 'Wi-Fi'
+  if (/^BEGIN:VCARD/i.test(text)) return 'vCard'
+  if (/^mailto:/i.test(text)) return 'Email'
+  if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
+    try {
+      JSON.parse(text)
+      return 'JSON'
+    } catch {
+      return 'Text'
     }
-    img.onerror = () => resolve(null)
-    img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgData)))
-  })
+  }
+  return 'Text'
 }
 
-export function SimpleQrCodeGenerator() {
+export function SimpleQrCodeGenerator({
+  headerSwitcher,
+}: {
+  headerSwitcher?: ReactNode
+} = {}) {
   const [content, setContent] = useState('https://example.com')
   const [size, setSize] = useState(280)
   const [level, setLevel] = useState<ErrorLevel>('M')
   const [includeMargin, setIncludeMargin] = useState(true)
+  const [fgColor, setFgColor] = useState('#000000')
+  const [bgColor, setBgColor] = useState('#ffffff')
+  const [zoom, setZoom] = useState(1)
+  const [copiedImg, setCopiedImg] = useState(false)
   const qrRef = useRef<HTMLDivElement>(null)
-  const reduced = prefersReducedMotion()
-  const errorLevelNav = useSlidingIndicator(level)
 
   const trimmed = content.trim()
-  const hasContent = trimmed.length > 0
-  const isUrl = /^https?:\/\//i.test(trimmed)
+  const byteLength = useMemo(() => new TextEncoder().encode(trimmed).length, [trimmed])
+  const tooLarge = byteLength > MAX_QR_BYTES
+  const hasContent = trimmed.length > 0 && !tooLarge
+  const payloadKind = useMemo(() => detectPayloadKind(trimmed), [trimmed])
+  const displaySize = Math.min(size, 360)
 
   const getSvg = () => qrRef.current?.querySelector('svg') ?? null
 
-  const downloadQrCode = async () => {
+  const exportScale = Math.max(2, (size / displaySize) * 2)
+
+  const downloadPng = async () => {
     const svg = getSvg()
-    if (!svg) return
-    const blob = await exportQrPng(svg)
-    if (!blob) {
-      toast.error('Failed to generate image')
-      return
+    if (!svg || !hasContent) return
+    try {
+      const blob = await svgToPngBlob(svg, {
+        padding: 20,
+        background: bgColor,
+        scale: exportScale,
+      })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.download = `qrcode-${Date.now()}.png`
+      link.href = url
+      link.click()
+      URL.revokeObjectURL(url)
+      toast.success('QR code PNG downloaded')
+    } catch {
+      toast.error('Failed to generate PNG')
     }
+  }
+
+  const downloadSvg = () => {
+    const svg = getSvg()
+    if (!svg || !hasContent) return
+    const standalone = composeSvgsToStandaloneSvg([svg], {
+      background: bgColor,
+      padding: 20,
+    })
+    if (!standalone) return
+    const blob = new Blob([standalone], { type: 'image/svg+xml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.download = `qrcode-${Date.now()}.png`
+    link.download = `qrcode-${Date.now()}.svg`
     link.href = url
     link.click()
     URL.revokeObjectURL(url)
-    toast.success('QR code downloaded')
+    toast.success('QR code SVG downloaded')
   }
 
   const copyToClipboard = async () => {
     const svg = getSvg()
-    if (!svg) return
-    const blob = await exportQrPng(svg)
-    if (!blob) {
-      toast.error('Failed to generate image')
-      return
-    }
+    if (!svg || !hasContent) return
     try {
+      const blob = await svgToPngBlob(svg, {
+        padding: 20,
+        background: bgColor,
+        scale: exportScale,
+      })
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      setCopiedImg(true)
+      window.setTimeout(() => setCopiedImg(false), 1600)
       toast.success('QR code copied to clipboard')
     } catch {
       toast.error('Could not copy image')
+    }
+  }
+
+  const handlePrint = async () => {
+    const svg = getSvg()
+    if (!svg || !hasContent) return
+    try {
+      const canvas = await composeSvgsToCanvas([svg], {
+        background: bgColor,
+        padding: 20,
+        scale: exportScale,
+      })
+      if (!canvas) return
+      const ok = printDataUrlImage(canvas.toDataURL('image/png'), 'QR Code')
+      if (!ok) toast.error('Pop-up blocked — allow pop-ups or download PNG to print')
+    } catch {
+      toast.error('Failed to open print preview')
     }
   }
 
@@ -130,82 +199,34 @@ export function SimpleQrCodeGenerator() {
     if (!trimmed) return
     try {
       await navigator.clipboard.writeText(trimmed)
-      toast.success('Content copied')
+      toast.success('Payload copied')
     } catch {
       toast.error('Could not copy text')
     }
   }
 
   return (
-    <Reveal stagger className="grid h-full min-h-0 gap-5 overflow-hidden lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-      {/* Editor */}
-      <Card className="flex min-h-0 flex-col overflow-hidden border-border/50 bg-gradient-to-br from-background via-background to-muted/20 shadow-sm">
-        <CardHeader className="shrink-0 pb-4">
-          <div className="rounded-2xl border border-border/50 bg-gradient-to-br from-info/12 via-info/5 to-transparent p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <QrCode className="h-4 w-4 text-info" />
-                  Instant encoder
-                </div>
-                <CardTitle className="text-2xl tracking-tight">Text & URL</CardTitle>
-                <CardDescription className="max-w-md text-sm leading-6">
-                  Type anything — links, plain text, Wi‑Fi credentials, or contact cards. The preview
-                  updates live.
-                </CardDescription>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Badge variant="info" className="rounded-full px-3 py-1">
-                  <Sparkles className="h-3 w-3" />
-                  Live
-                </Badge>
-                <Badge variant="outline" className="rounded-full bg-background/70 px-3 py-1 font-mono">
-                  {trimmed.length} chars
-                </Badge>
-                {isUrl && (
-                  <Badge variant="secondary" className="rounded-full px-3 py-1">
-                    URL
-                  </Badge>
-                )}
-              </div>
+    <GenStudioShell
+      leftHeader={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+              <QrCode className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold leading-tight">QR Studio</h2>
+              <p className="text-[11px] text-muted-foreground">Text, URL, Wi-Fi &amp; vCard</p>
             </div>
           </div>
-        </CardHeader>
-
-        <CardContent className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-6">
-          <div className="space-y-3 rounded-2xl border border-border/50 bg-muted/15 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <Label htmlFor="qr-content" className="text-sm font-medium">
-                  Payload
-                </Label>
-                <p className="text-xs text-muted-foreground">Raw string encoded into the QR matrix.</p>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 rounded-full px-3 text-xs"
-                onClick={() => void copyText()}
-                disabled={!hasContent}
-              >
-                <Copy className="mr-1.5 h-3.5 w-3.5" />
-                Copy
-              </Button>
-            </div>
-            <Textarea
-              id="qr-content"
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="https://example.com or any text…"
-              className="min-h-[128px] resize-none rounded-xl border-border/50 bg-background/80 font-mono text-sm leading-relaxed shadow-inner"
-            />
-          </div>
-
-          <div className="space-y-3">
-            <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Quick presets
-            </Label>
-            <div className="flex flex-wrap gap-2">
+          {headerSwitcher}
+        </div>
+      }
+      leftBody={
+        <>
+          {/* Quick Presets */}
+          <div className="space-y-1.5">
+            <GenSectionLabel title="Quick Presets" />
+            <div className="flex flex-wrap gap-1.5">
               {QUICK_PRESETS.map((preset) => {
                 const Icon = preset.icon
                 return (
@@ -213,11 +234,9 @@ export function SimpleQrCodeGenerator() {
                     key={preset.id}
                     type="button"
                     onClick={() => setContent(preset.value)}
-                    className={cn(
-                      'smooth-press inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-background/70 px-3 py-1.5 text-xs font-medium text-foreground/90 shadow-sm transition-colors hover:border-info/40 hover:bg-info/5 hover:text-foreground',
-                    )}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/70 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors"
                   >
-                    <Icon className="h-3.5 w-3.5 text-info/80" />
+                    <Icon className="h-3 w-3 text-primary/80" />
                     {preset.label}
                   </button>
                 )
@@ -225,172 +244,254 @@ export function SimpleQrCodeGenerator() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-border/50 bg-muted/15 p-4">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div>
-                <Label className="text-sm font-medium">Output settings</Label>
-                <p className="text-xs text-muted-foreground">Tune density, recovery, and quiet zone.</p>
-              </div>
-              <Badge variant="outline" className="rounded-full bg-background/70 px-3 py-1 font-mono text-[11px]">
-                {size}px
-              </Badge>
+          {/* Payload */}
+          <div className="space-y-2 rounded-xl border border-border/50 bg-muted/15 p-3">
+            <GenSectionLabel
+              title="Payload"
+              action={
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => void copyText()}
+                    disabled={!trimmed}
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+                    onClick={() => setContent('')}
+                    disabled={!content}
+                  >
+                    <Eraser className="h-3 w-3" />
+                    Clear
+                  </Button>
+                </div>
+              }
+            />
+            <Textarea
+              id="qr-content"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="https://example.com or any text…"
+              className="min-h-[120px] resize-y rounded-lg border-border/60 bg-background font-mono text-xs leading-relaxed"
+              spellCheck={false}
+            />
+            <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
+              <span>Detected: <strong className="text-foreground font-medium">{payloadKind}</strong></span>
+              <span className={cn('font-mono tabular-nums', tooLarge && 'text-destructive font-semibold')}>
+                {trimmed.length} chars · {byteLength} B
+              </span>
             </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-3 rounded-xl border border-border/40 bg-background/70 p-4 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label className="text-sm font-medium">Render size</Label>
-                  <span className="font-mono text-sm font-medium text-info">{size}px</span>
-                </div>
-                <Slider
-                  value={[size]}
-                  onValueChange={([v]) => setSize(v)}
-                  min={160}
-                  max={512}
-                  step={8}
-                />
-              </div>
-
-              <div className="space-y-2 rounded-xl border border-border/40 bg-background/70 p-4">
-                <Label className="text-sm font-medium">Error correction</Label>
-                <div
-                  ref={errorLevelNav.containerRef}
-                  className="relative grid grid-cols-4 gap-1 rounded-lg bg-muted/40 p-1 ring-1 ring-border/25"
-                >
-                  <SlidingHighlight
-                    rect={errorLevelNav.rect}
-                    ready={errorLevelNav.ready}
-                    className="rounded-md"
-                    transition={reduced ? { duration: 0 } : indicatorSpring}
-                  />
-                  {ERROR_LEVELS.map((opt) => {
-                    const active = level === opt.value
-                    return (
-                      <button
-                        key={opt.value}
-                        {...{ [SLIDE_TAB_ATTR]: opt.value }}
-                        type="button"
-                        onClick={() => setLevel(opt.value)}
-                        className={cn(
-                          'relative z-[1] rounded-md px-1 py-2 text-center transition-colors',
-                          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <span className="block text-[11px] font-semibold">{opt.label}</span>
-                        <span className="block text-[9px] text-muted-foreground">{opt.hint}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-border/40 bg-background/70 p-4">
-                <div className="min-w-0 space-y-1">
-                  <Label htmlFor="qr-margin" className="text-sm font-medium">
-                    Quiet zone
-                  </Label>
-                  <p className="text-xs text-muted-foreground">Standard margin around the code.</p>
-                </div>
-                <Switch
-                  id="qr-margin"
-                  checked={includeMargin}
-                  onCheckedChange={setIncludeMargin}
-                  className="shrink-0"
-                />
-              </div>
-            </div>
+            {tooLarge && (
+              <p className="flex items-center gap-1 text-[11px] text-destructive">
+                <AlertCircle className="h-3 w-3 shrink-0" />
+                Exceeds QR v40 binary limit ({MAX_QR_BYTES} bytes).
+              </p>
+            )}
           </div>
-        </CardContent>
-      </Card>
 
-      {/* Preview */}
-      <Card className="flex min-h-0 flex-col overflow-hidden border-border/50 bg-gradient-to-br from-card via-card to-muted/10 shadow-sm">
-        <CardHeader className="shrink-0 border-b border-border/30 pb-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <CardTitle className="text-lg">Preview</CardTitle>
-              <CardDescription>Export-ready PNG with white backing</CardDescription>
-            </div>
-            <Badge variant="outline" className="rounded-full font-mono text-[10px]">
-              ECC {level}
-            </Badge>
-          </div>
-        </CardHeader>
-
-        <CardContent className="flex min-h-0 flex-1 flex-col p-0">
-          <div className="edge-mesh-bg relative flex min-h-[320px] flex-1 flex-col items-center justify-center overflow-hidden p-8">
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-0 opacity-40"
-              style={{
-                backgroundImage:
-                  'radial-gradient(circle at 1px 1px, hsl(var(--border) / 0.35) 1px, transparent 0)',
-                backgroundSize: '24px 24px',
-              }}
+          {/* Output & Style */}
+          <div className="space-y-3 rounded-xl border border-border/50 bg-muted/15 p-3">
+            <GenSectionLabel
+              title="Output & Style"
+              action={
+                <span className="font-mono text-[10.5px] text-muted-foreground">{size}×{size}px</span>
+              }
             />
 
-            <AnimatePresence mode="wait">
-              {hasContent ? (
-                <motion.div
-                  key={`${trimmed.slice(0, 32)}-${size}-${level}`}
-                  initial={reduced ? false : { opacity: 0, scale: 0.94, y: 8 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
-                  transition={{ duration: reduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  ref={qrRef}
-                  className="relative rounded-2xl bg-white p-6 shadow-elev-lg ring-1 ring-black/5"
-                >
-                  <div
-                    aria-hidden
-                    className="pointer-events-none absolute -inset-3 rounded-3xl bg-info/10 blur-2xl"
-                  />
-                  <QRCodeSVG
-                    value={trimmed}
-                    size={Math.min(size, 360)}
-                    level={level}
-                    includeMargin={includeMargin}
-                    className="relative z-10"
-                  />
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="empty"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  className="flex flex-col items-center gap-3 text-center"
-                >
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/50 ring-1 ring-border/40">
-                    <QrCode className="h-8 w-8 text-muted-foreground/60" />
-                  </div>
-                  <p className="max-w-[220px] text-sm text-muted-foreground">
-                    Start typing on the left — your code appears here instantly.
-                  </p>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <Label className="text-xs font-medium">Render Size</Label>
+                <span className="font-mono text-[11px] text-primary tabular-nums">{size}px</span>
+              </div>
+              <Slider
+                value={[size]}
+                onValueChange={([v]: number[]) => setSize(v)}
+                min={160}
+                max={512}
+                step={8}
+              />
+            </div>
 
-          <div className="flex shrink-0 flex-wrap justify-center gap-3 border-t border-border/30 bg-muted/10 p-5">
-            <Button
-              className="min-w-[140px] rounded-full px-6 shadow-sm"
-              onClick={() => void downloadQrCode()}
-              disabled={!hasContent}
-            >
-              <Download className="mr-2 h-4 w-4" />
-              Download PNG
-            </Button>
-            <Button
-              variant="outline"
-              className="min-w-[140px] rounded-full bg-background/80 px-6"
-              onClick={() => void copyToClipboard()}
-              disabled={!hasContent}
-            >
-              <Copy className="mr-2 h-4 w-4" />
-              Copy image
-            </Button>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Error Correction</Label>
+              <div className="grid grid-cols-4 gap-1 rounded-lg border border-border/50 bg-background/80 p-1">
+                {ERROR_LEVELS.map((opt) => {
+                  const active = level === opt.value
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setLevel(opt.value)}
+                      className={cn(
+                        'rounded-md py-1 text-center transition-colors',
+                        active
+                          ? 'bg-primary text-primary-foreground shadow-xs'
+                          : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                      )}
+                    >
+                      <span className="block text-[11px] font-semibold leading-tight">{opt.label}</span>
+                      <span className={cn('block text-[9px] leading-tight', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+                        {opt.hint}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-background/80 px-2.5 py-1.5 text-xs cursor-pointer">
+              <div>
+                <span className="font-medium">Quiet Zone</span>
+                <p className="text-[10.5px] text-muted-foreground">Standard scanner border around matrix</p>
+              </div>
+              <Switch
+                id="qr-margin"
+                checked={includeMargin}
+                onCheckedChange={setIncludeMargin}
+                aria-label="Toggle quiet zone"
+              />
+            </label>
+
+            <GenColorControls
+              fg={fgColor}
+              bg={bgColor}
+              onChange={({ fg, bg }) => {
+                setFgColor(fg)
+                setBgColor(bg)
+              }}
+            />
           </div>
-        </CardContent>
-      </Card>
-    </Reveal>
+        </>
+      }
+      previewToolbarLeft={
+        <>
+          {hasContent ? (
+            <Badge
+              variant="outline"
+              className="gap-1 rounded-full border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              {payloadKind} · {byteLength} B
+            </Badge>
+          ) : tooLarge ? (
+            <Badge
+              variant="outline"
+              className="gap-1 rounded-full border-destructive/40 bg-destructive/10 text-destructive text-[11px]"
+            >
+              <AlertCircle className="h-3 w-3" />
+              Too large
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="rounded-full text-[11px] text-muted-foreground">
+              Empty payload
+            </Badge>
+          )}
+          <Badge variant="secondary" className="rounded-full font-mono text-[10.5px]">
+            ECC {level}
+          </Badge>
+          <GenZoomControls zoom={zoom} onChangeZoom={setZoom} />
+        </>
+      }
+      previewToolbarRight={
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            onClick={() => void copyToClipboard()}
+            disabled={!hasContent}
+          >
+            {copiedImg ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedImg ? 'Copied' : 'Copy'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            onClick={() => void handlePrint()}
+            disabled={!hasContent}
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Print
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            onClick={downloadSvg}
+            disabled={!hasContent}
+          >
+            <FileCode2 className="h-3.5 w-3.5" />
+            SVG
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            onClick={() => void downloadPng()}
+            disabled={!hasContent}
+          >
+            <Download className="h-3.5 w-3.5" />
+            PNG
+          </Button>
+        </>
+      }
+      previewCanvas={
+        <div className="m-auto flex items-center justify-center p-8">
+          {hasContent ? (
+            <div
+              style={{
+                transform: `scale(${zoom})`,
+                transformOrigin: 'center center',
+                backgroundColor: bgColor,
+              }}
+              className="rounded-2xl border border-black/10 p-6 shadow-xl transition-transform duration-150"
+            >
+              <div ref={qrRef}>
+                <QRCodeSVG
+                  value={trimmed}
+                  size={displaySize}
+                  level={level}
+                  includeMargin={includeMargin}
+                  fgColor={fgColor}
+                  bgColor={bgColor}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border/50 bg-card/80 shadow-xs">
+                <QrCode className="h-7 w-7 text-muted-foreground/60" />
+              </div>
+              <p className="max-w-[240px] text-xs text-muted-foreground">
+                {tooLarge
+                  ? 'Shorten your payload to stay under the 2,953-byte QR capacity limit.'
+                  : 'Enter text, a URL, or pick a preset on the left — your QR code renders live here.'}
+              </p>
+            </div>
+          )}
+        </div>
+      }
+      previewFooter={
+        <>
+          <span>
+            Export {size}×{size}px · ECC {level} ({ERROR_LEVELS.find((e) => e.value === level)?.hint}) ·{' '}
+            {includeMargin ? 'Quiet Zone On' : 'No Quiet Zone'}
+          </span>
+          <span className="font-mono">{byteLength} bytes encoded</span>
+        </>
+      }
+    />
   )
 }

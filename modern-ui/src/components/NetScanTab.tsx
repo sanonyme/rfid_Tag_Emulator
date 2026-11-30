@@ -1,40 +1,82 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
-import { ScrollArea } from './ui/scroll-area'
-import { Tabs, TabsContent } from './ui/tabs'
-import { Radar, Play, Square, Monitor, Loader2, Copy, Check, Radio, Trash2, Send, Search, ShieldCheck } from 'lucide-react'
+import { Badge } from './ui/badge'
+import {
+  Radar,
+  Play,
+  Square,
+  Monitor,
+  Copy,
+  Check,
+  Radio,
+  Trash2,
+  Send,
+  Search,
+  ShieldCheck,
+  RefreshCw,
+  Network,
+  Download,
+  ExternalLink,
+  LayoutGrid,
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Signal,
+  Terminal,
+  Server,
+  X,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { mono, monoInput, monoXs, pageContent, pageShell, pageToolbar } from '@/lib/ui-tokens'
-import { EmptyState, ListSkeleton } from './EmptyState'
-import { SegmentedTabs } from './SegmentedTabs'
+import { EmptyState } from './EmptyState'
 import { toast } from 'sonner'
-import type { NetScanStartPayload, ReaderDiscoveryPayload, ReaderVendor } from '../types/electron'
+import type { NetScanStartPayload, ReaderDiscoveryPayload } from '../types/electron'
+import {
+  cidrHostBounds,
+  compareIpv4,
+  computeScanMetrics,
+  formatPortLabel,
+  toCsv,
+  vendorAccentColor,
+  type EdgeDevice,
+  type NetIface,
+  type RawUdpMessage,
+  type ReaderCandidate,
+  type ReaderConfidence,
+  type ScanRow,
+} from '@/lib/netscan-utils'
+import { VendorLogo } from './netscan/VendorLogo'
+import { ScanRadarStage, type RadarBlip } from './netscan/ScanRadarStage'
 
-// --- UDP Edge Discovery types and hook ---
+type LanMode = 'readerDiscovery' | 'pingScan' | 'udpDiscovery'
+type TargetScopeMode = 'cidr' | 'range' | 'allSubnets'
 
-interface EdgeDevice {
-  ip: string
-  port: number
-  guid: string
-  mac: string
-  version: string
-  lastPDUpdate: string
-  errors: string
-  name: string
-  raw: string
-  discoveredAt: number
+interface NetScanTabProps {
+  host: string
+  setHost: (h: string) => void
 }
 
-interface RawUdpMessage {
-  data: string
-  from: string
-  fromPort: number
-  timestamp: number
+function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8') {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
-function useUdpDiscovery(setHost: (h: string) => void) {
+function formatAgo(timestamp: number, now: number): string {
+  const sec = Math.max(0, Math.floor((now - timestamp) / 1000))
+  if (sec < 3) return 'just now'
+  if (sec < 60) return `${sec}s ago`
+  return `${Math.floor(sec / 60)}m ${sec % 60}s ago`
+}
+
+// ── UDP Edge Discovery Hook ──────────────────────────────────────────────────
+
+function useUdpDiscovery() {
   const api = window.electronAPI
   const [listening, setListening] = useState(false)
   const [localPort, setLocalPort] = useState('7000')
@@ -42,9 +84,12 @@ function useUdpDiscovery(setHost: (h: string) => void) {
   const [duration, setDuration] = useState('60')
   const [devices, setDevices] = useState<EdgeDevice[]>([])
   const [rawMessages, setRawMessages] = useState<RawUdpMessage[]>([])
-  const [showRaw, setShowRaw] = useState(false)
+  const [view, setView] = useState<'devices' | 'raw'>('devices')
   const [probeIp, setProbeIp] = useState('255.255.255.255')
   const [probeMessage, setProbeMessage] = useState('')
+  const [probePulseKey, setProbePulseKey] = useState(0)
+  const [startedAt, setStartedAt] = useState<number | null>(null)
+  const [durationMs, setDurationMs] = useState(60_000)
   const unsubRef = useRef<Array<() => void>>([])
 
   const clearListeners = useCallback(() => {
@@ -63,18 +108,19 @@ function useUdpDiscovery(setHost: (h: string) => void) {
     setRawMessages([])
 
     const port = parseInt(localPort, 10) || 7000
-    const dur = (parseInt(duration, 10) || 60) * 1000
+    const dur = Math.max(5, parseInt(duration, 10) || 60) * 1000
+    setDurationMs(dur)
 
     const u1 = api.onUdpDiscoveryDevice?.((device) => {
       setDevices((prev) => {
         const key = device.mac || device.ip
-        const exists = prev.findIndex((d) => (d.mac || d.ip) === key)
-        if (exists >= 0) {
+        const idx = prev.findIndex((d) => (d.mac || d.ip) === key)
+        if (idx >= 0) {
           const next = [...prev]
-          next[exists] = device
+          next[idx] = device
           return next
         }
-        return [...prev, device]
+        return [...prev, device].sort((a, b) => compareIpv4(a.ip, b.ip))
       })
     })
     const u2 = api.onUdpDiscoveryRaw?.((payload) => {
@@ -82,16 +128,19 @@ function useUdpDiscovery(setHost: (h: string) => void) {
     })
     const u3 = api.onUdpDiscoveryStopped?.(() => {
       setListening(false)
+      setStartedAt(null)
       clearListeners()
       toast.success('UDP discovery stopped')
     })
     const u4 = api.onUdpDiscoveryError?.((e) => {
       setListening(false)
+      setStartedAt(null)
       clearListeners()
       toast.error(`UDP error: ${e.message}`)
     })
     const u5 = api.onUdpDiscoveryStarted?.(() => {
       setListening(true)
+      setStartedAt(Date.now())
       toast.success(`Listening on UDP port ${port}`)
     })
     unsubRef.current = [u1, u2, u3, u4, u5].filter(Boolean) as (() => void)[]
@@ -99,6 +148,7 @@ function useUdpDiscovery(setHost: (h: string) => void) {
     const r = await api.udpDiscoveryStart(port, dur)
     if (!r.ok) {
       setListening(false)
+      setStartedAt(null)
       clearListeners()
       toast.error('error' in r ? r.error : 'Failed to start UDP discovery')
     }
@@ -108,6 +158,7 @@ function useUdpDiscovery(setHost: (h: string) => void) {
     clearListeners()
     await api?.udpDiscoveryStop?.()
     setListening(false)
+    setStartedAt(null)
   }, [api, clearListeners])
 
   const sendProbe = useCallback(async () => {
@@ -116,6 +167,7 @@ function useUdpDiscovery(setHost: (h: string) => void) {
     const msg = probeMessage || ' '
     const r = await api.udpDiscoverySendProbe(probeIp.trim(), rPort, msg)
     if (r.ok) {
+      setProbePulseKey((k) => k + 1)
       toast.success(`Probe sent to ${probeIp}:${rPort}`)
     } else {
       toast.error('error' in r ? r.error : 'Failed to send probe')
@@ -137,170 +189,27 @@ function useUdpDiscovery(setHost: (h: string) => void) {
     setDuration,
     devices,
     rawMessages,
-    showRaw,
-    setShowRaw,
+    view,
+    setView,
     probeIp,
     setProbeIp,
     probeMessage,
     setProbeMessage,
+    probePulseKey,
+    startedAt,
+    durationMs,
     startDiscovery,
     stopDiscovery,
     sendProbe,
     clearDevices,
-    setHost,
   }
 }
 
-type ReaderConfidence = 'low' | 'medium' | 'high'
-type ReaderMode = 'cidr' | 'range' | 'allSubnets'
-
-interface ReaderCandidate {
-  ip: string
-  vendor: ReaderVendor
-  vendorLabel: string
-  confidence: ReaderConfidence
-  openPorts: number[]
-  reason: string
-  title?: string
-  server?: string
-  url?: string
-}
-
-const VENDOR_ROW_BG: Record<ReaderVendor, string> = {
-  impinj: 'bg-orange-500/5',
-  zebra: 'bg-slate-800/5',
-  alien: 'bg-lime-500/5',
-  thingmagic: 'bg-violet-500/5',
-  caen: 'bg-rose-500/5',
-  nordicid: 'bg-cyan-500/5',
-  honeywell: 'bg-red-500/5',
-  sick: 'bg-yellow-500/5',
-  feig: 'bg-orange-600/5',
-  kathrein: 'bg-red-700/5',
-  csl: 'bg-teal-500/5',
-  invengo: 'bg-indigo-500/5',
-  nedap: 'bg-pink-500/5',
-  turck: 'bg-yellow-600/5',
-  balluff: 'bg-blue-700/5',
-  seuic: 'bg-amber-500/5',
-  siemens: 'bg-teal-600/5',
-  chainway: 'bg-green-700/5',
-  bluebird: 'bg-blue-600/5',
-  chafon: 'bg-purple-500/5',
-  datalogic: 'bg-red-600/5',
-  generic: 'bg-emerald-500/5',
-  unknown: 'bg-muted/30',
-}
-
-function vendorBadgeClass(vendor: ReaderVendor): string {
-  return VENDOR_ROW_BG[vendor] ?? 'bg-muted/30'
-}
-
-/**
- * Per-vendor metadata used to render a logo badge.
- *  - `domain`     : the official corporate website. We fetch its favicon at
- *                   runtime (Google's public favicon service, then DuckDuckGo
- *                   as a fallback) — favicons are published by each vendor as
- *                   their own identifying mark, so this gives us real brand
- *                   logos without shipping any trademarked assets with the app.
- *  - `letters/bg/fg` : brand-coloured monogram shown while the favicon loads,
- *                      and as a permanent fallback when the machine is offline
- *                      or the vendor has no usable favicon.
- */
-const VENDOR_LOGO: Record<
-  ReaderVendor,
-  { letters: string; bg: string; fg: string; title: string; domain?: string }
-> = {
-  impinj:     { letters: 'IP', bg: '#FF6900', fg: '#FFFFFF', title: 'Impinj',                     domain: 'impinj.com' },
-  zebra:      { letters: 'ZE', bg: '#000000', fg: '#FFFFFF', title: 'Zebra / Motorola',           domain: 'zebra.com' },
-  alien:      { letters: 'AL', bg: '#8BC53F', fg: '#0B1A0B', title: 'Alien Technology',           domain: 'alientechnology.com' },
-  thingmagic: { letters: 'TM', bg: '#6B46C1', fg: '#FFFFFF', title: 'ThingMagic / JADAK',         domain: 'jadaktech.com' },
-  caen:       { letters: 'CA', bg: '#E31837', fg: '#FFFFFF', title: 'CAEN RFID',                  domain: 'caenrfid.com' },
-  nordicid:   { letters: 'NI', bg: '#0066CC', fg: '#FFFFFF', title: 'Nordic ID',                  domain: 'nordicid.com' },
-  honeywell:  { letters: 'HW', bg: '#EE3124', fg: '#FFFFFF', title: 'Honeywell / Intermec',       domain: 'honeywell.com' },
-  sick:       { letters: 'SK', bg: '#F9B000', fg: '#0B0B0B', title: 'SICK',                       domain: 'sick.com' },
-  feig:       { letters: 'FE', bg: '#E40613', fg: '#FFFFFF', title: 'FEIG OBID',                  domain: 'feig.de' },
-  kathrein:   { letters: 'KA', bg: '#C8102E', fg: '#FFFFFF', title: 'Kathrein Solutions',         domain: 'kathrein-solutions.com' },
-  csl:        { letters: 'CS', bg: '#00A896', fg: '#FFFFFF', title: 'CSL / Convergence Systems',  domain: 'convergence.com.hk' },
-  invengo:    { letters: 'IV', bg: '#1E3A8A', fg: '#FFFFFF', title: 'Invengo',                    domain: 'invengo.com' },
-  nedap:      { letters: 'ND', bg: '#EC008C', fg: '#FFFFFF', title: 'Nedap',                      domain: 'nedap.com' },
-  turck:      { letters: 'TU', bg: '#FFD100', fg: '#0B0B0B', title: 'Turck',                      domain: 'turck.com' },
-  balluff:    { letters: 'BA', bg: '#005CA9', fg: '#FFFFFF', title: 'Balluff',                    domain: 'balluff.com' },
-  seuic:      { letters: 'SE', bg: '#F39200', fg: '#FFFFFF', title: 'SEUIC / AUTOID',             domain: 'seuic.com' },
-  siemens:    { letters: 'SI', bg: '#009999', fg: '#FFFFFF', title: 'Siemens SIMATIC RF',         domain: 'siemens.com' },
-  chainway:   { letters: 'CW', bg: '#006633', fg: '#FFFFFF', title: 'Chainway',                   domain: 'chainway.net' },
-  bluebird:   { letters: 'BB', bg: '#0066B3', fg: '#FFFFFF', title: 'Bluebird / Pidion',          domain: 'bluebirdcorp.com' },
-  chafon:     { letters: 'CF', bg: '#7C3AED', fg: '#FFFFFF', title: 'Chafon',                     domain: 'chafon.com' },
-  datalogic:  { letters: 'DL', bg: '#E4002B', fg: '#FFFFFF', title: 'Datalogic',                  domain: 'datalogic.com' },
-  generic:    { letters: 'RF', bg: '#10B981', fg: '#FFFFFF', title: 'Generic RFID reader' },
-  unknown:    { letters: '?',  bg: '#6B7280', fg: '#FFFFFF', title: 'Unknown' },
-}
-
-function faviconUrl(domain: string, size: number): string {
-  // Google's public favicon service. It returns the vendor's own favicon,
-  // which is effectively their logo.
-  return `https://www.google.com/s2/favicons?domain=${domain}&sz=${Math.max(32, size * 2)}`
-}
-
-function faviconFallbackUrl(domain: string): string {
-  // DuckDuckGo's icon service — used only if Google's endpoint fails, so the
-  // logo still shows up when one service is unreachable.
-  return `https://icons.duckduckgo.com/ip3/${domain}.ico`
-}
-
-function VendorLogo({ vendor, size = 24 }: { vendor: ReaderVendor; size?: number }) {
-  const def = VENDOR_LOGO[vendor] ?? VENDOR_LOGO.unknown
-  const [stage, setStage] = useState<'primary' | 'fallback' | 'monogram'>(
-    def.domain ? 'primary' : 'monogram',
-  )
-  const s = `${size}px`
-
-  if (stage !== 'monogram' && def.domain) {
-    const src = stage === 'primary' ? faviconUrl(def.domain, size) : faviconFallbackUrl(def.domain)
-    return (
-      <div
-        title={def.title}
-        aria-label={def.title}
-        className="rounded-md flex items-center justify-center bg-white shadow-sm ring-1 ring-black/10 flex-shrink-0 overflow-hidden"
-        style={{ width: s, height: s }}
-      >
-        <img
-          src={src}
-          alt={def.title}
-          width={size - 4}
-          height={size - 4}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setStage(stage === 'primary' ? 'fallback' : 'monogram')}
-          style={{ display: 'block', objectFit: 'contain' }}
-        />
-      </div>
-    )
-  }
-
-  return (
-    <div
-      title={def.title}
-      aria-label={def.title}
-      className="rounded-md flex items-center justify-center font-bold tracking-tight shadow-sm ring-1 ring-black/10 flex-shrink-0"
-      style={{
-        width: s,
-        height: s,
-        backgroundColor: def.bg,
-        color: def.fg,
-        fontSize: size <= 20 ? '8px' : '9.5px',
-        letterSpacing: '-0.02em',
-        lineHeight: 1,
-      }}
-    >
-      {def.letters}
-    </div>
-  )
-}
+// ── RFID Reader Discovery Hook ───────────────────────────────────────────────
 
 function useReaderDiscovery(defaultCidr: string) {
   const api = window.electronAPI
-  const [mode, setMode] = useState<ReaderMode>('cidr')
+  const [mode, setMode] = useState<TargetScopeMode>('cidr')
   const [cidr, setCidr] = useState(defaultCidr || '192.168.1.0/24')
   const [startIp, setStartIp] = useState('192.168.1.1')
   const [endIp, setEndIp] = useState('192.168.1.254')
@@ -308,12 +217,23 @@ function useReaderDiscovery(defaultCidr: string) {
   const [timeoutMs, setTimeoutMs] = useState('1200')
   const [scanning, setScanning] = useState(false)
   const [progress, setProgress] = useState({ done: 0, total: 0, found: 0 })
+  const [currentIp, setCurrentIp] = useState<string | null>(null)
+  const [startedAt, setStartedAt] = useState<number | null>(null)
   const [results, setResults] = useState<ReaderCandidate[]>([])
   const unsubRef = useRef<Array<() => void>>([])
+  const syncedInitialRef = useRef(false)
 
   useEffect(() => {
-    if (defaultCidr && mode === 'cidr') setCidr(defaultCidr)
-  }, [defaultCidr, mode])
+    if (defaultCidr && !syncedInitialRef.current) {
+      syncedInitialRef.current = true
+      setCidr(defaultCidr)
+      const bounds = cidrHostBounds(defaultCidr)
+      if (bounds) {
+        setStartIp(bounds.start)
+        setEndIp(bounds.end)
+      }
+    }
+  }, [defaultCidr])
 
   const clearListeners = useCallback(() => {
     unsubRef.current.forEach((u) => u())
@@ -329,55 +249,49 @@ function useReaderDiscovery(defaultCidr: string) {
     clearListeners()
     setResults([])
     setProgress({ done: 0, total: 0, found: 0 })
+    setCurrentIp(null)
+    setStartedAt(Date.now())
     setScanning(true)
 
     const u1 = api.onReaderDiscoveryHost((payload) => {
       setProgress({ done: payload.done, total: payload.total, found: payload.found })
+      setCurrentIp(payload.ip)
       if (!payload.reader) return
       setResults((prev) => {
         const next = prev.filter((x) => x.ip !== payload.reader!.ip)
         next.push(payload.reader!)
-        return next.sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }))
+        return next.sort((a, b) => compareIpv4(a.ip, b.ip))
       })
     })
     const u2 = api.onReaderDiscoveryDone?.((payload) => {
       setScanning(false)
+      setCurrentIp(null)
       setProgress((p) => ({ ...p, done: payload.total, total: payload.total, found: payload.found }))
       clearListeners()
       toast.success(`Reader discovery finished (${payload.found} found)`)
     })
     const u3 = api.onReaderDiscoveryError?.((payload) => {
       setScanning(false)
+      setCurrentIp(null)
       clearListeners()
       toast.error(payload.message)
     })
     unsubRef.current = [u1, u2, u3].filter(Boolean) as (() => void)[]
 
+    const conc = Math.min(80, Math.max(1, parseInt(concurrency, 10) || 48))
+    const tmo = Math.min(8000, Math.max(400, parseInt(timeoutMs, 10) || 1200))
+
     const payload: ReaderDiscoveryPayload =
       mode === 'cidr'
-        ? {
-            mode: 'cidr',
-            cidr: cidr.trim(),
-            concurrency: Math.min(80, Math.max(1, parseInt(concurrency, 10) || 48)),
-            timeoutMs: Math.min(8000, Math.max(400, parseInt(timeoutMs, 10) || 1200)),
-          }
+        ? { mode: 'cidr', cidr: cidr.trim(), concurrency: conc, timeoutMs: tmo }
         : mode === 'range'
-          ? {
-              mode: 'range',
-              start: startIp.trim(),
-              end: endIp.trim(),
-              concurrency: Math.min(80, Math.max(1, parseInt(concurrency, 10) || 48)),
-              timeoutMs: Math.min(8000, Math.max(400, parseInt(timeoutMs, 10) || 1200)),
-            }
-          : {
-              mode: 'allSubnets',
-              concurrency: Math.min(80, Math.max(1, parseInt(concurrency, 10) || 48)),
-              timeoutMs: Math.min(8000, Math.max(400, parseInt(timeoutMs, 10) || 1200)),
-            }
+          ? { mode: 'range', start: startIp.trim(), end: endIp.trim(), concurrency: conc, timeoutMs: tmo }
+          : { mode: 'allSubnets', concurrency: conc, timeoutMs: tmo }
 
     const res = await api.readerDiscoveryStart(payload)
     if (!res.ok) {
       setScanning(false)
+      setCurrentIp(null)
       clearListeners()
       toast.error('error' in res ? res.error : 'Failed to start reader discovery')
       return
@@ -389,7 +303,15 @@ function useReaderDiscovery(defaultCidr: string) {
     clearListeners()
     await api?.readerDiscoveryCancel?.()
     setScanning(false)
+    setCurrentIp(null)
   }, [api, clearListeners])
+
+  const clear = useCallback(() => {
+    setResults([])
+    setProgress({ done: 0, total: 0, found: 0 })
+    setCurrentIp(null)
+    setStartedAt(null)
+  }, [])
 
   return {
     mode,
@@ -406,80 +328,248 @@ function useReaderDiscovery(defaultCidr: string) {
     setTimeoutMs,
     scanning,
     progress,
+    currentIp,
+    startedAt,
     results,
     start,
     stop,
-    clear: () => {
-      setResults([])
-      setProgress({ done: 0, total: 0, found: 0 })
-    },
+    clear,
   }
 }
 
-interface NetIface {
-  name: string
-  address: string
-  netmask: string
-  cidr: number
-  networkCidr: string
+// ── Shared Target Scope Controls (CIDR / Range / All Subnets) ────────────────
+
+function ScopeConfigPanel({
+  ifaces,
+  mode,
+  setMode,
+  cidr,
+  setCidr,
+  startIp,
+  setStartIp,
+  endIp,
+  setEndIp,
+  disabled,
+}: {
+  ifaces: NetIface[]
+  mode: TargetScopeMode
+  setMode: (m: TargetScopeMode) => void
+  cidr: string
+  setCidr: (v: string) => void
+  startIp: string
+  setStartIp: (v: string) => void
+  endIp: string
+  setEndIp: (v: string) => void
+  disabled: boolean
+}) {
+  return (
+    <div className="space-y-3 rounded-xl border border-border/50 bg-muted/15 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          Target Scope
+        </span>
+        <div className="inline-flex rounded-lg border border-border/60 bg-background/80 p-0.5 text-[10.5px]">
+          {(
+            [
+              { id: 'cidr', label: 'CIDR' },
+              { id: 'range', label: 'Range' },
+              { id: 'allSubnets', label: 'All' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => setMode(opt.id)}
+              className={cn(
+                'rounded-md px-2 py-0.5 font-medium transition-colors disabled:opacity-50',
+                mode === opt.id
+                  ? 'bg-primary text-primary-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Detected Local Subnet Quick Chips */}
+      {ifaces.length > 0 && mode !== 'allSubnets' && (
+        <div className="space-y-1">
+          <span className="text-[10px] font-medium text-muted-foreground">Local Subnets</span>
+          <div className="flex flex-wrap gap-1.5">
+            {ifaces.map((iface) => {
+              const bounds = cidrHostBounds(iface.networkCidr)
+              const active =
+                mode === 'cidr'
+                  ? cidr.trim() === iface.networkCidr
+                  : bounds != null &&
+                    startIp.trim() === bounds.start &&
+                    endIp.trim() === bounds.end
+              return (
+                <button
+                  key={`${iface.name}-${iface.address}`}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    if (mode === 'cidr') {
+                      setCidr(iface.networkCidr)
+                    } else if (bounds) {
+                      setStartIp(bounds.start)
+                      setEndIp(bounds.end)
+                    }
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10.5px] transition-colors disabled:opacity-50',
+                    active
+                      ? 'border-primary/60 bg-primary/12 text-primary font-medium'
+                      : 'border-border/60 bg-background/70 text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  )}
+                >
+                  <Network className="h-3 w-3 shrink-0 opacity-75" />
+                  <span className="max-w-[90px] truncate">{iface.name}</span>
+                  <span className="opacity-75">{iface.networkCidr}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {mode === 'cidr' && (
+        <div className="space-y-1">
+          <Label className="text-[11px] font-medium text-muted-foreground">Network CIDR</Label>
+          <Input
+            value={cidr}
+            onChange={(e) => setCidr(e.target.value)}
+            className="h-8 font-mono text-xs bg-background"
+            placeholder="192.168.1.0/24"
+            disabled={disabled}
+          />
+        </div>
+      )}
+
+      {mode === 'range' && (
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <Label className="text-[11px] font-medium text-muted-foreground">Start IP</Label>
+            <Input
+              value={startIp}
+              onChange={(e) => setStartIp(e.target.value)}
+              className="h-8 font-mono text-xs bg-background"
+              placeholder="192.168.1.1"
+              disabled={disabled}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[11px] font-medium text-muted-foreground">End IP</Label>
+            <Input
+              value={endIp}
+              onChange={(e) => setEndIp(e.target.value)}
+              className="h-8 font-mono text-xs bg-background"
+              placeholder="192.168.1.254"
+              disabled={disabled}
+            />
+          </div>
+        </div>
+      )}
+
+      {mode === 'allSubnets' && (
+        <p className="rounded-lg border border-border/40 bg-background/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          Merges every detected non-loopback IPv4 subnet ({ifaces.length || 0} active) into a single
+          deduplicated sweep (up to 4,094 hosts).
+        </p>
+      )}
+    </div>
+  )
 }
 
-type ScanRow = { ip: string; alive: boolean; hostname?: string }
-
-interface NetScanTabProps {
-  host: string
-  setHost: (h: string) => void
-}
-
-type ScanMode = 'cidr' | 'range' | 'allSubnets'
-
-/** Usable host bounds for a network CIDR (matches backend enumerateCidr). */
-function cidrHostBounds(networkCidr: string): { start: string; end: string } | null {
-  const m = networkCidr.trim().match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\/(\d{1,2})$/)
-  if (!m) return null
-  const prefix = parseInt(m[2]!, 10)
-  if (prefix < 8 || prefix > 30) return null
-  const p = m[1]!.split('.').map((x) => parseInt(x, 10))
-  if (p.length !== 4 || p.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return null
-  const ipInt = (((p[0]! << 24) | (p[1]! << 16) | (p[2]! << 8) | p[3]!) >>> 0)
-  const mask = (~0 << (32 - prefix)) >>> 0
-  const networkInt = ipInt & mask
-  const hostBits = 32 - prefix
-  const hostCount = (1 << hostBits) - 2
-  if (hostCount < 1) return null
-  const intTo = (n: number) =>
-    `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`
-  return { start: intTo(networkInt + 1), end: intTo(networkInt + hostCount) }
-}
+// ── Main LAN Discovery Studio Component ──────────────────────────────────────
 
 export function NetScanTab({ host, setHost }: NetScanTabProps) {
   const api = window.electronAPI
   const hasApi = Boolean(api?.netScanGetInterfaces && api?.netScanStart)
 
+  const [lanMode, setLanMode] = useState<LanMode>('readerDiscovery')
   const [ifaces, setIfaces] = useState<NetIface[]>([])
-  const [scanMode, setScanMode] = useState<ScanMode>('cidr')
+  const [refreshingIfaces, setRefreshingIfaces] = useState(false)
+
+  // Ping Scan state
+  const [scanMode, setScanMode] = useState<TargetScopeMode>('cidr')
   const [cidr, setCidr] = useState('192.168.1.0/24')
   const [rangeStart, setRangeStart] = useState('192.168.1.1')
   const [rangeEnd, setRangeEnd] = useState('192.168.1.254')
   const [concurrency, setConcurrency] = useState('40')
   const [scanning, setScanning] = useState(false)
   const [progress, setProgress] = useState({ done: 0, total: 0 })
+  const [pingCurrentIp, setPingCurrentIp] = useState<string | null>(null)
+  const [pingStartedAt, setPingStartedAt] = useState<number | null>(null)
   const [rows, setRows] = useState<ScanRow[]>([])
-  const [aliveOnly, setAliveOnly] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [aliveOnly, setAliveOnly] = useState(true)
+  const [pingView, setPingView] = useState<'list' | 'matrix'>('list')
+  const [pingQuery, setPingQuery] = useState('')
+  const [selectedPingIp, setSelectedPingIp] = useState<string | null>(null)
+
+  // Reader filter state
+  const [readerQuery, setReaderQuery] = useState('')
+  const [confidenceFilter, setConfidenceFilter] = useState<'all' | ReaderConfidence>('all')
+  const [selectedReaderIp, setSelectedReaderIp] = useState<string | null>(null)
+
+  // UDP filter state
+  const [udpQuery, setUdpQuery] = useState('')
+  const [selectedUdpKey, setSelectedUdpKey] = useState<string | null>(null)
+
+  // Copy feedback
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const unsubRef = useRef<Array<() => void>>([])
 
-  const clearListeners = useCallback(() => {
+  // Live clock tick for smooth scan rates, ETA, and UDP countdown ring
+  const [now, setNow] = useState(() => Date.now())
+
+  const readers = useReaderDiscovery(cidr)
+  const udp = useUdpDiscovery()
+
+  const anyActive = scanning || readers.scanning || udp.listening
+
+  useEffect(() => {
+    if (!anyActive && udp.devices.length === 0) return
+    const ms = anyActive ? 300 : 5000
+    const id = window.setInterval(() => setNow(Date.now()), ms)
+    return () => clearInterval(id)
+  }, [anyActive, udp.devices.length])
+
+  const copyValue = useCallback(async (text: string, key: string, toastMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(key)
+      window.setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 1600)
+      toast.success(toastMsg)
+    } catch {
+      toast.error('Clipboard copy failed')
+    }
+  }, [])
+
+  const applyHost = useCallback(
+    (ip: string) => {
+      setHost(ip)
+      toast.success(`Target host set to ${ip}`)
+    },
+    [setHost],
+  )
+
+  const clearPingListeners = useCallback(() => {
     unsubRef.current.forEach((u) => u())
     unsubRef.current = []
   }, [])
 
   useEffect(() => {
-    return () => clearListeners()
-  }, [clearListeners])
+    return () => clearPingListeners()
+  }, [clearPingListeners])
 
   const loadInterfaces = useCallback(async () => {
     if (!api?.netScanGetInterfaces) return
+    setRefreshingIfaces(true)
     try {
       const r = await api.netScanGetInterfaces()
       if (r.ok && r.interfaces?.length) {
@@ -494,6 +584,8 @@ export function NetScanTab({ host, setHost }: NetScanTabProps) {
       }
     } catch {
       /* ignore */
+    } finally {
+      setRefreshingIfaces(false)
     }
   }, [api])
 
@@ -501,22 +593,27 @@ export function NetScanTab({ host, setHost }: NetScanTabProps) {
     void loadInterfaces()
   }, [loadInterfaces])
 
-  const stopScan = useCallback(async () => {
-    clearListeners()
+  const stopPingScan = useCallback(async () => {
+    clearPingListeners()
     await api?.netScanCancel?.()
     setScanning(false)
-  }, [api, clearListeners])
+    setPingCurrentIp(null)
+  }, [api, clearPingListeners])
 
-  const startScan = useCallback(async () => {
+  const startPingScan = useCallback(async () => {
     if (!api?.netScanStart || !api.onNetScanHost) return
     const conc = Math.min(64, Math.max(1, parseInt(concurrency, 10) || 40))
-    clearListeners()
+    clearPingListeners()
     setRows([])
     setProgress({ done: 0, total: 0 })
+    setPingCurrentIp(null)
+    setSelectedPingIp(null)
+    setPingStartedAt(Date.now())
     setScanning(true)
 
     const u1 = api.onNetScanHost((payload) => {
       setProgress({ done: payload.done, total: payload.total })
+      setPingCurrentIp(payload.ip)
       setRows((prev) => {
         const prevRow = prev.find((x) => x.ip === payload.ip)
         const next = prev.filter((x) => x.ip !== payload.ip)
@@ -526,29 +623,20 @@ export function NetScanTab({ host, setHost }: NetScanTabProps) {
             : prevRow?.hostname
         const alive =
           typeof payload.alive === 'boolean' ? payload.alive : (prevRow?.alive ?? false)
-        next.push({
-          ip: payload.ip,
-          alive,
-          hostname,
-        })
-        return next.sort((a, b) => {
-          const pa = a.ip.split('.').map(Number)
-          const pb = b.ip.split('.').map(Number)
-          for (let i = 0; i < 4; i++) {
-            if (pa[i] !== pb[i]) return (pa[i] ?? 0) - (pb[i] ?? 0)
-          }
-          return 0
-        })
+        next.push({ ip: payload.ip, alive, hostname })
+        return next.sort((a, b) => compareIpv4(a.ip, b.ip))
       })
     })
     const u2 = api.onNetScanDone?.(() => {
       setScanning(false)
-      clearListeners()
-      toast.success('Scan finished')
+      setPingCurrentIp(null)
+      clearPingListeners()
+      toast.success('Ping sweep finished')
     })
     const u3 = api.onNetScanError?.((e) => {
       setScanning(false)
-      clearListeners()
+      setPingCurrentIp(null)
+      clearPingListeners()
       toast.error(e.message)
     })
     unsubRef.current = [u1, u2, u3].filter(Boolean) as (() => void)[]
@@ -557,12 +645,7 @@ export function NetScanTab({ host, setHost }: NetScanTabProps) {
     if (scanMode === 'cidr') {
       payload = { mode: 'cidr', cidr: cidr.trim(), concurrency: conc }
     } else if (scanMode === 'range') {
-      payload = {
-        mode: 'range',
-        start: rangeStart.trim(),
-        end: rangeEnd.trim(),
-        concurrency: conc,
-      }
+      payload = { mode: 'range', start: rangeStart.trim(), end: rangeEnd.trim(), concurrency: conc }
     } else {
       payload = { mode: 'allSubnets', concurrency: conc }
     }
@@ -570,707 +653,1646 @@ export function NetScanTab({ host, setHost }: NetScanTabProps) {
     const r = await api.netScanStart(payload)
     if (!r.ok) {
       setScanning(false)
-      clearListeners()
-      toast.error('error' in r ? r.error : 'Failed to start')
+      setPingCurrentIp(null)
+      clearPingListeners()
+      toast.error('error' in r ? r.error : 'Failed to start ping scan')
       return
     }
     setProgress({ done: 0, total: r.total })
-  }, [api, cidr, concurrency, clearListeners, rangeEnd, rangeStart, scanMode])
+  }, [api, cidr, concurrency, clearPingListeners, rangeEnd, rangeStart, scanMode])
 
-  const aliveRows = rows.filter((x) => x.alive)
-  const displayRows = aliveOnly ? aliveRows : rows
+  const clearPingResults = useCallback(() => {
+    setRows([])
+    setProgress({ done: 0, total: 0 })
+    setPingCurrentIp(null)
+    setPingStartedAt(null)
+    setSelectedPingIp(null)
+  }, [])
 
-  const copyAlive = useCallback(async () => {
-    const text = aliveRows.map((r) => r.ip).join('\n')
-    if (!text) {
-      toast.message('No alive hosts yet')
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-      toast.success('Copied IPs')
-    } catch {
-      toast.error('Clipboard failed')
-    }
-  }, [aliveRows])
+  // ── Derived Data & Blips ───────────────────────────────────────────────────
 
-  const udp = useUdpDiscovery(setHost)
-  const readers = useReaderDiscovery(cidr)
-  const [lanMode, setLanMode] = useState<'pingScan' | 'udpDiscovery' | 'readerDiscovery'>('readerDiscovery')
+  const aliveRows = useMemo(() => rows.filter((r) => r.alive), [rows])
+
+  const filteredPingRows = useMemo(() => {
+    const q = pingQuery.trim().toLowerCase()
+    const base = aliveOnly ? aliveRows : rows
+    if (!q) return base
+    return base.filter(
+      (r) => r.ip.includes(q) || (r.hostname?.toLowerCase().includes(q) ?? false),
+    )
+  }, [aliveOnly, aliveRows, pingQuery, rows])
+
+  const matrixRows = useMemo(() => {
+    const q = pingQuery.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter(
+      (r) => r.ip.includes(q) || (r.hostname?.toLowerCase().includes(q) ?? false),
+    )
+  }, [pingQuery, rows])
+
+  const filteredReaders = useMemo(() => {
+    const q = readerQuery.trim().toLowerCase()
+    return readers.results.filter((r) => {
+      if (confidenceFilter !== 'all' && r.confidence !== confidenceFilter) return false
+      if (!q) return true
+      return (
+        r.ip.includes(q) ||
+        (r.vendorLabel || r.vendor).toLowerCase().includes(q) ||
+        r.openPorts.some((p) => String(p).includes(q)) ||
+        (r.title?.toLowerCase().includes(q) ?? false) ||
+        (r.server?.toLowerCase().includes(q) ?? false) ||
+        r.reason.toLowerCase().includes(q)
+      )
+    })
+  }, [confidenceFilter, readerQuery, readers.results])
+
+  const filteredUdpDevices = useMemo(() => {
+    const q = udpQuery.trim().toLowerCase()
+    if (!q) return udp.devices
+    return udp.devices.filter(
+      (d) =>
+        d.ip.includes(q) ||
+        d.mac.toLowerCase().includes(q) ||
+        d.guid.toLowerCase().includes(q) ||
+        d.version.toLowerCase().includes(q) ||
+        d.name.toLowerCase().includes(q),
+    )
+  }, [udp.devices, udpQuery])
+
+  const filteredUdpRaw = useMemo(() => {
+    const q = udpQuery.trim().toLowerCase()
+    if (!q) return udp.rawMessages
+    return udp.rawMessages.filter(
+      (m) => m.from.includes(q) || m.data.toLowerCase().includes(q),
+    )
+  }, [udp.rawMessages, udpQuery])
+
+  const readerBlips: RadarBlip[] = useMemo(
+    () =>
+      readers.results.map((r) => ({
+        id: r.ip,
+        label: r.ip,
+        sublabel: r.vendorLabel || r.vendor,
+        color: vendorAccentColor(r.vendor),
+        isCurrentHost: host === r.ip,
+        recent: readers.scanning,
+      })),
+    [host, readers.results, readers.scanning],
+  )
+
+  const pingBlips: RadarBlip[] = useMemo(
+    () =>
+      aliveRows.map((r) => ({
+        id: r.ip,
+        label: r.ip,
+        sublabel: r.hostname,
+        color: host === r.ip ? 'hsl(var(--primary))' : 'hsl(var(--success))',
+        isCurrentHost: host === r.ip,
+        recent: scanning,
+      })),
+    [aliveRows, host, scanning],
+  )
+
+  const udpBlips: RadarBlip[] = useMemo(
+    () =>
+      udp.devices.map((d) => ({
+        id: d.mac || d.ip,
+        label: d.ip,
+        sublabel: d.version ? `v${d.version}` : d.mac || undefined,
+        color: host === d.ip ? 'hsl(var(--primary))' : 'hsl(var(--info))',
+        isCurrentHost: host === d.ip,
+        recent: now - d.discoveredAt < 4000,
+      })),
+    [host, now, udp.devices],
+  )
+
+  const readerMetrics = useMemo(
+    () =>
+      computeScanMetrics({
+        done: readers.progress.done,
+        total: readers.progress.total,
+        startedAt: readers.startedAt,
+        now,
+      }),
+    [now, readers.progress.done, readers.progress.total, readers.startedAt],
+  )
+
+  const pingMetrics = useMemo(
+    () =>
+      computeScanMetrics({
+        done: progress.done,
+        total: progress.total,
+        startedAt: pingStartedAt,
+        now,
+      }),
+    [now, pingStartedAt, progress.done, progress.total],
+  )
+
+  const udpRemainingSec = useMemo(() => {
+    if (!udp.listening || !udp.startedAt) return null
+    const leftMs = Math.max(0, udp.durationMs - (now - udp.startedAt))
+    return Math.ceil(leftMs / 1000)
+  }, [now, udp.durationMs, udp.listening, udp.startedAt])
+
+  const udpCountdownRatio = useMemo(() => {
+    if (!udp.listening || !udp.startedAt || udp.durationMs <= 0) return null
+    return Math.max(0, Math.min(1, 1 - (now - udp.startedAt) / udp.durationMs))
+  }, [now, udp.durationMs, udp.listening, udp.startedAt])
+
+  const selectedPingRow = useMemo(
+    () => rows.find((r) => r.ip === selectedPingIp) ?? null,
+    [rows, selectedPingIp],
+  )
+
+  const selectReaderFromBlip = useCallback((ip: string) => {
+    setSelectedReaderIp(ip)
+    setReaderQuery('')
+    setConfidenceFilter('all')
+    requestAnimationFrame(() => {
+      document.getElementById(`lan-reader-${ip}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  }, [])
+
+  const selectPingFromBlip = useCallback((ip: string) => {
+    setSelectedPingIp(ip)
+    setPingQuery('')
+    requestAnimationFrame(() => {
+      document.getElementById(`lan-ping-${ip}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  }, [])
+
+  const setUdpView = udp.setView
+  const selectUdpFromBlip = useCallback(
+    (key: string) => {
+      setSelectedUdpKey(key)
+      setUdpQuery('')
+      setUdpView('devices')
+      requestAnimationFrame(() => {
+        document.getElementById(`lan-udp-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
+    },
+    [setUdpView],
+  )
 
   if (!hasApi) {
     return (
       <EmptyState
         data-tour="tour-netscan-root"
         icon={Monitor}
-        title="LAN scan"
-        description="Network scanning runs in the desktop Electron app (ICMP ping). Use a packaged or dev desktop build."
+        title="LAN Discovery Studio"
+        description="Network scanning, RFID reader fingerprinting, and UDP discovery run in the desktop Electron app. Open a packaged or dev desktop build to scan your LAN."
       />
     )
   }
 
+  const MODE_ITEMS: {
+    id: LanMode
+    label: string
+    icon: typeof ShieldCheck
+    active: boolean
+    count: number
+    accentDot: string
+  }[] = [
+    {
+      id: 'readerDiscovery',
+      label: 'RFID Readers',
+      icon: ShieldCheck,
+      active: readers.scanning,
+      count: readers.results.length,
+      accentDot: 'bg-primary',
+    },
+    {
+      id: 'pingScan',
+      label: 'Ping Scan',
+      icon: Radar,
+      active: scanning,
+      count: aliveRows.length,
+      accentDot: 'bg-[hsl(var(--success))]',
+    },
+    {
+      id: 'udpDiscovery',
+      label: 'Edge Discovery (UDP)',
+      icon: Radio,
+      active: udp.listening,
+      count: udp.devices.length,
+      accentDot: 'bg-[hsl(var(--info))]',
+    },
+  ]
+
   return (
-    <div className={pageShell} data-tour="tour-netscan-root">
-      <Tabs value={lanMode} onValueChange={(v) => setLanMode(v as typeof lanMode)} className="flex h-full min-h-0 flex-col">
-        <SegmentedTabs
-          value={lanMode}
-          layoutId="lan-mode-nav"
-          className="max-w-2xl shrink-0 grid-cols-3"
-          items={[
-            { value: 'udpDiscovery', label: 'Edge Discovery (UDP)', icon: <Radio className="w-3.5 h-3.5" /> },
-            { value: 'readerDiscovery', label: 'RFID Readers', icon: <Search className="w-3.5 h-3.5" /> },
-            { value: 'pingScan', label: 'Ping Scan', icon: <Radar className="w-3.5 h-3.5" /> },
-          ]}
-        />
-
-        {/* ── UDP Edge Discovery ── */}
-        <TabsContent value="udpDiscovery" className="flex-1 min-h-0 flex flex-col gap-3 mt-3">
-          <div className="rounded-xl border border-border/50 bg-gradient-to-r from-primary/5 via-transparent to-emerald-500/5 p-4">
-            <div className="flex items-start gap-3">
-              <div className="rounded-lg bg-primary/10 p-2 mt-0.5">
-                <Radio className="w-5 h-5 text-primary" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="text-lg font-semibold text-foreground">Edge Device Discovery</h2>
-                <p className="text-xs text-muted-foreground max-w-3xl">
-                  Listen for heartbeat broadcasts from Edge devices over UDP, then quickly set a discovered host.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className={cn(pageToolbar, 'items-end gap-3 p-3')}>
-            <div className="space-y-1.5 w-28">
-              <Label className="text-xs text-muted-foreground">Local port</Label>
-              <Input
-                value={udp.localPort}
-                onChange={(e) => udp.setLocalPort(e.target.value.replace(/\D/g, ''))}
-                className={cn(monoInput, 'h-9')}
-                placeholder="7000"
-                disabled={udp.listening}
-              />
-            </div>
-            <div className="space-y-1.5 w-28">
-              <Label className="text-xs text-muted-foreground">Duration (s)</Label>
-              <Input
-                value={udp.duration}
-                onChange={(e) => udp.setDuration(e.target.value.replace(/\D/g, ''))}
-                className={cn(monoInput, 'h-9')}
-                placeholder="60"
-                disabled={udp.listening}
-              />
-            </div>
-            <Button
-              size="sm"
-              className="gap-1.5 h-9"
-              disabled={udp.listening}
-              onClick={() => void udp.startDiscovery()}
-            >
-              <Play className="w-3.5 h-3.5" />
-              Start listening
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5 h-9"
-              disabled={!udp.listening}
-              onClick={() => void udp.stopDiscovery()}
-            >
-              <Square className="w-3.5 h-3.5" />
-              Stop
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="gap-1.5 h-9"
-              disabled={udp.devices.length === 0 && udp.rawMessages.length === 0}
-              onClick={udp.clearDevices}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Clear
-            </Button>
-          </div>
-
-          {/* Send probe */}
-          <div className="flex shrink-0 flex-wrap items-end gap-3 rounded-xl border border-border/40 bg-muted/20 p-3 ring-1 ring-border/25">
-            <div className="space-y-1.5 flex-1 min-w-[140px] max-w-[200px]">
-              <Label className="text-xs text-muted-foreground">Target IP (or broadcast)</Label>
-              <Input
-                value={udp.probeIp}
-                onChange={(e) => udp.setProbeIp(e.target.value)}
-                className={cn(monoInput, "h-9")}
-                placeholder="255.255.255.255"
-                disabled={!udp.listening}
-              />
-            </div>
-            <div className="space-y-1.5 w-24">
-              <Label className="text-xs text-muted-foreground">Remote port</Label>
-              <Input
-                value={udp.remotePort}
-                onChange={(e) => udp.setRemotePort(e.target.value.replace(/\D/g, ''))}
-                className={cn(monoInput, "h-9")}
-                placeholder="23"
-                disabled={!udp.listening}
-              />
-            </div>
-            <div className="space-y-1.5 flex-1 min-w-[140px]">
-              <Label className="text-xs text-muted-foreground">Probe message (optional)</Label>
-              <Input
-                value={udp.probeMessage}
-                onChange={(e) => udp.setProbeMessage(e.target.value)}
-                className={cn(monoInput, "h-9")}
-                placeholder="discovery payload…"
-                disabled={!udp.listening}
-              />
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="gap-1.5 h-9"
-              disabled={!udp.listening}
-              onClick={() => void udp.sendProbe()}
-            >
-              <Send className="w-3.5 h-3.5" />
-              Send probe
-            </Button>
-          </div>
-
-          {udp.listening && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
-              <Loader2 className="w-3 h-3 animate-spin text-primary" />
-              <span>Listening on UDP port <span className="font-mono [font-family:var(--font-mono)] text-foreground">{udp.localPort}</span>…</span>
-              <span className="text-emerald-600 font-medium">{udp.devices.length}</span> device(s) found
-            </div>
-          )}
-
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs text-muted-foreground">
-              <span className="text-emerald-600 font-medium">{udp.devices.length}</span> device(s)
-              {udp.rawMessages.length > 0 && (
-                <> &middot; {udp.rawMessages.length} raw message(s)</>
-              )}
-            </span>
-            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={udp.showRaw}
-                onChange={(e) => udp.setShowRaw(e.target.checked)}
-                className="rounded border-border/50 accent-primary w-3.5 h-3.5"
-              />
-              Show raw data
-            </label>
-          </div>
-
-          {/* Discovered devices table */}
-          <div className={pageContent}>
-            <ScrollArea className="h-[min(100%,calc(100vh-420px))] max-h-[calc(100vh-380px)]">
-              {!udp.showRaw ? (
-                <div className="min-w-[600px]">
-                  <div className="sticky top-0 z-10 flex items-center gap-2 px-3 py-2 border-b border-border/40 bg-muted/30 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    <div className="w-36">IP Address</div>
-                    <div className="w-14">Port</div>
-                    <div className="w-36">MAC Address</div>
-                    <div className="w-24">Version</div>
-                    <div className="flex-1">GUID</div>
-                    <div className="w-20 text-right pr-2">Action</div>
-                  </div>
-                  {udp.devices.length === 0 && !udp.listening && (
-                    <EmptyState
-                      className="py-10 min-h-0"
-                      icon={Radio}
-                      title="No devices yet"
-                      description="Start listening to discover edge devices on the network."
-                    />
-                  )}
-                  {udp.devices.length === 0 && udp.listening && (
-                    <ListSkeleton rows={5} cols={5} className="py-4" />
-                  )}
-                  {udp.devices.map((d) => (
-                    <div
-                      key={d.mac || d.ip}
-                      className={cn('flex items-center gap-2 px-3 py-2 border-b border-border/20 text-sm bg-emerald-500/5', mono)}
-                    >
-                      <div className="w-36 truncate">{d.ip}</div>
-                      <div className="w-14 truncate">{d.port || '—'}</div>
-                      <div className="w-36 truncate text-xs">{d.mac || '—'}</div>
-                      <div className="w-24 truncate text-xs">{d.version || '—'}</div>
-                      <div className="flex-1 truncate text-xs text-muted-foreground">{d.guid || '—'}</div>
-                      <div className="w-20 flex justify-end pr-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs px-2"
-                          onClick={() => {
-                            setHost(d.ip)
-                            toast.success(`Host set to ${d.ip}`)
-                          }}
-                        >
-                          Use
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="p-3 space-y-2 font-mono [font-family:var(--font-mono)] text-xs">
-                  {udp.rawMessages.length === 0 && (
-                    <p className="text-muted-foreground text-center py-4">No raw messages yet.</p>
-                  )}
-                  {udp.rawMessages.map((m, i) => (
-                    <div key={i} className="rounded-lg border border-border/30 bg-muted/20 p-2 space-y-1">
-                      <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-                        <span>{m.from}:{m.fromPort}</span>
-                        <span>&middot;</span>
-                        <span>{new Date(m.timestamp).toLocaleTimeString()}</span>
-                      </div>
-                      <pre className="whitespace-pre-wrap break-all text-[11px] text-foreground/80 max-h-40 overflow-auto">
-                        {m.data}
-                      </pre>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </ScrollArea>
-          </div>
-        </TabsContent>
-
-        {/* ── RFID Readers Discovery ── */}
-        <TabsContent value="readerDiscovery" className="flex-1 min-h-0 flex flex-col gap-4 mt-3">
-          <div className="rounded-xl border border-border/50 bg-gradient-to-r from-primary/5 via-transparent to-emerald-500/5 p-4">
-            <div className="flex items-start gap-3">
-              <div className="rounded-lg bg-primary/10 p-2 mt-0.5">
-                <ShieldCheck className="w-5 h-5 text-primary" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="text-lg font-semibold text-foreground">RFID Reader Discovery</h2>
-                <p className="text-xs text-muted-foreground max-w-3xl">
-                  Vendor-agnostic scan for fixed RFID readers. Probes LLRP (5084/5085), Feig/OBID
-                  (10001), Impinj REST (14150), HTTP/HTTPS and telnet, then fingerprints 20+ vendors
-                  (Impinj, Zebra, Alien, ThingMagic, CAEN, Nordic&nbsp;ID, Honeywell, SICK, FEIG,
-                  Kathrein, CSL, Invengo, Nedap, Turck, Balluff, SEUIC, Siemens, Chainway, Chafon,
-                  Datalogic, …). White-label / OEM readers with LLRP open are still reported as
-                  generic RFID readers. (i got those info from ai... so i dont know if the other readers info is correct... sorry for that...)
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <Tabs value={readers.mode} onValueChange={(v) => readers.setMode(v as ReaderMode)} className="w-full shrink-0">
-            <SegmentedTabs
-              value={readers.mode}
-              layoutId="reader-target-nav"
-              className="max-w-xl grid-cols-3"
-              items={[
-                { value: 'cidr', label: 'CIDR' },
-                { value: 'range', label: 'IP range' },
-                { value: 'allSubnets', label: 'All subnets' },
-              ]}
-            />
-            <TabsContent value="cidr" className="mt-3 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Network (CIDR)</Label>
-              <Input
-                value={readers.cidr}
-                onChange={(e) => readers.setCidr(e.target.value)}
-                className={cn(monoInput, "h-9 max-w-md")}
-                placeholder="192.168.1.0/24"
-                disabled={readers.scanning}
-              />
-            </TabsContent>
-            <TabsContent value="range" className="mt-3 space-y-2">
-              <div className="flex flex-wrap items-end gap-3 max-w-2xl">
-                <div className="space-y-1.5 flex-1 min-w-[140px]">
-                  <Label className="text-xs text-muted-foreground">Start IP</Label>
-                  <Input
-                    value={readers.startIp}
-                    onChange={(e) => readers.setStartIp(e.target.value)}
-                    className={cn(monoInput, "h-9")}
-                    placeholder="192.168.1.1"
-                    disabled={readers.scanning}
-                  />
-                </div>
-                <div className="space-y-1.5 flex-1 min-w-[140px]">
-                  <Label className="text-xs text-muted-foreground">End IP</Label>
-                  <Input
-                    value={readers.endIp}
-                    onChange={(e) => readers.setEndIp(e.target.value)}
-                    className={cn(monoInput, "h-9")}
-                    placeholder="192.168.1.254"
-                    disabled={readers.scanning}
-                  />
-                </div>
-              </div>
-            </TabsContent>
-            <TabsContent value="allSubnets" className="mt-3">
-              <p className="text-xs text-muted-foreground max-w-xl">
-                Scan every detected local IPv4 subnet and identify probable reader vendors by service fingerprints.
-              </p>
-            </TabsContent>
-          </Tabs>
-
-          <div className="flex flex-wrap items-end gap-3 shrink-0">
-            <div className="space-y-1.5 w-24">
-              <Label className="text-xs text-muted-foreground">Parallel</Label>
-              <Input
-                value={readers.concurrency}
-                onChange={(e) => readers.setConcurrency(e.target.value.replace(/\D/g, '') || '48')}
-                className={cn(monoInput, "h-9")}
-                disabled={readers.scanning}
-              />
-            </div>
-            <div className="space-y-1.5 w-28">
-              <Label className="text-xs text-muted-foreground">Timeout (ms)</Label>
-              <Input
-                value={readers.timeoutMs}
-                onChange={(e) => readers.setTimeoutMs(e.target.value.replace(/\D/g, '') || '1200')}
-                className={cn(monoInput, "h-9")}
-                disabled={readers.scanning}
-              />
-            </div>
-            <Button size="sm" className="gap-1.5 h-9" disabled={readers.scanning} onClick={() => void readers.start()}>
-              <Search className="w-3.5 h-3.5" />
-              Start discovery
-            </Button>
-            <Button variant="outline" size="sm" className="gap-1.5 h-9" disabled={!readers.scanning} onClick={() => void readers.stop()}>
-              <Square className="w-3.5 h-3.5" />
-              Stop
-            </Button>
-            <Button variant="ghost" size="sm" className="h-9" disabled={readers.results.length === 0} onClick={readers.clear}>
-              Clear results
-            </Button>
-          </div>
-
-          {readers.progress.total > 0 && (
-            <div className="space-y-1 shrink-0">
-              <div className="flex justify-between text-xs text-muted-foreground font-mono [font-family:var(--font-mono)]">
-                <span className="flex items-center gap-1">
-                  {readers.scanning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3 text-emerald-600" />}
-                  Reader scan
-                </span>
-                <span>
-                  {readers.progress.done} / {readers.progress.total} &middot; found {readers.progress.found}
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full bg-primary transition-all duration-150"
-                  style={{ width: `${Math.min(100, Math.round((100 * readers.progress.done) / readers.progress.total))}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex-1 min-h-0 rounded-xl border border-border/50 bg-background/40 overflow-hidden">
-            <ScrollArea className="h-[min(100%,calc(100vh-360px))] max-h-[calc(100vh-320px)]">
-              <div className="min-w-[760px]">
-                <div className="sticky top-0 z-10 flex items-center gap-2 px-3 py-2 border-b border-border/40 bg-muted/30 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  <div className="w-36">IP</div>
-                  <div className="w-44">Vendor</div>
-                  <div className="w-24">Confidence</div>
-                  <div className="w-28">Open ports</div>
-                  <div className="w-40">Service hint</div>
-                  <div className="flex-1">Reason</div>
-                  <div className="w-24 text-right pr-2">Action</div>
-                </div>
-                {readers.results.length === 0 && !readers.scanning && (
-                  <p className="px-4 py-8 text-sm text-muted-foreground text-center">
-                    Run reader discovery to detect any RFID reader on your LAN.
-                  </p>
-                )}
-                {readers.results.map((r) => (
-                  <div
-                    key={r.ip}
-                    className={cn(
-                      'flex items-center gap-2 px-3 py-2 border-b border-border/20 font-mono [font-family:var(--font-mono)] text-sm',
-                      vendorBadgeClass(r.vendor),
-                    )}
-                  >
-                    <div className="w-36 truncate">{r.ip}</div>
-                    <div className="w-44 text-xs flex items-center gap-2 min-w-0" title={r.vendorLabel || r.vendor}>
-                      <VendorLogo vendor={r.vendor} />
-                      <span className="truncate">{r.vendorLabel || r.vendor}</span>
-                    </div>
-                    <div className="w-24 text-xs">{r.confidence}</div>
-                    <div className="w-28 text-xs">{r.openPorts.join(', ') || '—'}</div>
-                    <div className="w-40 text-xs truncate">{r.title || r.server || r.url || '—'}</div>
-                    <div className="flex-1 text-xs text-muted-foreground truncate">{r.reason}</div>
-                    <div className="w-24 flex justify-end pr-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 text-xs px-2"
-                        onClick={() => {
-                          setHost(r.ip)
-                          toast.success(`Host set to ${r.ip}`)
-                        }}
-                      >
-                        Use
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </ScrollArea>
-          </div>
-        </TabsContent>
-
-        {/* ── Ping Scan (existing) ── */}
-        <TabsContent value="pingScan" className="flex-1 min-h-0 flex flex-col gap-4 mt-3">
-      <div className="rounded-xl border border-border/50 bg-gradient-to-r from-primary/5 via-transparent to-emerald-500/5 p-4 shrink-0">
-        <div className="flex items-start gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 mt-0.5">
-            <Radar className="w-5 h-5 text-primary" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold text-foreground">LAN scan</h2>
-            <p className="text-xs text-muted-foreground max-w-3xl">
-              Ping sweep by CIDR, start-end IP range (Angry IP Scanner style), or all detected local IPv4 subnets.
-              Uses OS <code className="text-[10px]">ping</code>; hosts that block ICMP may appear offline. Max 4094
-              addresses per run.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {ifaces.length > 0 && (
-        <div className="space-y-1.5 shrink-0">
-          <Label className="text-xs text-muted-foreground">
-            Your subnets (tap to set CIDR or host range; ignored in “All subnets” mode)
-          </Label>
-          <div className="flex flex-wrap gap-1.5">
-            {ifaces.map((i) => {
-              const bounds = cidrHostBounds(i.networkCidr)
-              const rangeMatch =
-                bounds != null &&
-                rangeStart.trim() === bounds.start &&
-                rangeEnd.trim() === bounds.end
-              const chipActive =
-                scanMode === 'cidr'
-                  ? cidr === i.networkCidr
-                  : scanMode === 'range'
-                    ? rangeMatch
-                    : false
-              return (
-                <Button
-                  key={`${i.name}-${i.address}`}
-                  type="button"
-                  variant={chipActive ? 'secondary' : 'outline'}
-                  size="sm"
-                  className={cn(monoXs, "h-8")}
-                  disabled={scanning || scanMode === 'allSubnets'}
-                  onClick={() => {
-                    if (scanMode === 'cidr') setCidr(i.networkCidr)
-                    else if (scanMode === 'range' && bounds) {
-                      setRangeStart(bounds.start)
-                      setRangeEnd(bounds.end)
-                    }
-                  }}
-                >
-                  {i.name}: {i.networkCidr}
-                </Button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      <Tabs
-        value={scanMode}
-        onValueChange={(v) => setScanMode(v as ScanMode)}
-        className="w-full shrink-0"
-      >
-        <SegmentedTabs
-          value={scanMode}
-          layoutId="ping-target-nav"
-          className="max-w-xl grid-cols-3"
-          items={[
-            { value: 'cidr', label: 'CIDR' },
-            { value: 'range', label: 'IP range' },
-            { value: 'allSubnets', label: 'All subnets' },
-          ]}
-        />
-        <TabsContent value="cidr" className="mt-3 space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Network (CIDR)</Label>
-          <Input
-            value={cidr}
-            onChange={(e) => setCidr(e.target.value)}
-            className={cn(monoInput, "h-9 max-w-md")}
-            placeholder="192.168.1.0/24"
-            disabled={scanning}
-          />
-        </TabsContent>
-        <TabsContent value="range" className="mt-3 space-y-2">
-          <p className="text-xs text-muted-foreground">
-            Inclusive IPv4 range (order does not matter), Angry IP–style.
-          </p>
-          <div className="flex flex-wrap items-end gap-3 max-w-2xl">
-            <div className="space-y-1.5 flex-1 min-w-[140px]">
-              <Label className="text-xs text-muted-foreground">Start IP</Label>
-              <Input
-                value={rangeStart}
-                onChange={(e) => setRangeStart(e.target.value)}
-                className={cn(monoInput, "h-9")}
-                placeholder="192.168.1.1"
-                disabled={scanning}
-              />
-            </div>
-            <div className="space-y-1.5 flex-1 min-w-[140px]">
-              <Label className="text-xs text-muted-foreground">End IP</Label>
-              <Input
-                value={rangeEnd}
-                onChange={(e) => setRangeEnd(e.target.value)}
-                className={cn(monoInput, "h-9")}
-                placeholder="192.168.1.254"
-                disabled={scanning}
-              />
-            </div>
-          </div>
-        </TabsContent>
-        <TabsContent value="allSubnets" className="mt-3 space-y-1.5">
-          <p className="text-xs text-muted-foreground max-w-xl">
-            Merges every non-loopback IPv4 interface subnet into one deduplicated list. Fails if the combined set is
-            empty or larger than 4094 addresses—use CIDR or a smaller range in that case.
-          </p>
-        </TabsContent>
-      </Tabs>
-
-      <div className="flex flex-wrap items-end gap-3 shrink-0">
-        <div className="space-y-1.5 w-24">
-          <Label className="text-xs text-muted-foreground">Parallel</Label>
-          <Input
-            value={concurrency}
-            onChange={(e) => setConcurrency(e.target.value.replace(/\D/g, '') || '40')}
-            className={cn(monoInput, "h-9")}
-            disabled={scanning}
-          />
-        </div>
-        <Button
-          size="sm"
-          className="gap-1.5 h-9"
-          disabled={scanning}
-          onClick={() => void startScan()}
-        >
-          <Play className="w-3.5 h-3.5" />
-          Start scan
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1.5 h-9"
-          disabled={!scanning}
-          onClick={() => void stopScan()}
-        >
-          <Square className="w-3.5 h-3.5" />
-          Stop
-        </Button>
-        <Button variant="secondary" size="sm" className="h-9" onClick={() => void loadInterfaces()}>
-          Refresh interfaces
-        </Button>
-      </div>
-
-      {scanning && progress.total > 0 && (
-        <div className="space-y-1 shrink-0">
-          <div className="flex justify-between text-xs text-muted-foreground font-mono [font-family:var(--font-mono)]">
-            <span className="flex items-center gap-1">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              Scanning…
-            </span>
-            <span>
-              {progress.done} / {progress.total}
-            </span>
-          </div>
-          <div className="h-2 rounded-full bg-muted overflow-hidden">
-            <div
-              className="h-full bg-primary transition-all duration-150"
-              style={{ width: `${Math.min(100, Math.round((100 * progress.done) / progress.total))}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-3 shrink-0">
-        <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={aliveOnly}
-            onChange={(e) => setAliveOnly(e.target.checked)}
-            className="rounded border-border/50 accent-primary w-3.5 h-3.5"
-          />
-          Alive only
-        </label>
-        <span className="text-xs text-muted-foreground">
-          <span className="text-emerald-600 font-medium">{aliveRows.length}</span> alive
-          {rows.length > 0 && (
-            <>
-              {' '}
-              / {rows.length} scanned
-            </>
-          )}
-        </span>
-        <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => void copyAlive()}>
-          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          Copy alive IPs
-        </Button>
-      </div>
-
-      <div className="flex-1 min-h-0 rounded-xl border border-border/50 bg-background/40 overflow-hidden">
-        <ScrollArea className="h-[min(100%,calc(100vh-320px))] max-h-[calc(100vh-280px)]">
-          <div className="min-w-[480px]">
-            <div className="sticky top-0 z-10 flex items-center gap-2 px-3 py-2 border-b border-border/40 bg-muted/30 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              <div className="w-36">IP</div>
-              <div className="w-20">Status</div>
-              <div className="flex-1">Hostname (PTR)</div>
-              <div className="w-28 text-right pr-2">Reader host</div>
-            </div>
-            {displayRows.length === 0 && !scanning && (
-              <p className="px-4 py-8 text-sm text-muted-foreground text-center">Run a scan to see results.</p>
-            )}
-            {displayRows.map((r) => (
-              <div
-                key={r.ip}
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden" data-tour="tour-netscan-root">
+      {/* ── Unified Studio Command Header ── */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/80 px-2.5 py-1.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="LAN discovery modes">
+          {MODE_ITEMS.map((item) => {
+            const Icon = item.icon
+            const selected = lanMode === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setLanMode(item.id)}
                 className={cn(
-                  'flex items-center gap-2 px-3 py-2 border-b border-border/20 font-mono [font-family:var(--font-mono)] text-sm',
-                  r.alive ? 'bg-emerald-500/5' : 'opacity-70',
+                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all',
+                  selected
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
                 )}
               >
-                <div className="w-36 truncate">{r.ip}</div>
-                <div className="w-20">
-                  {r.alive ? (
-                    <span className="text-emerald-600 text-xs font-medium">Alive</span>
-                  ) : (
-                    <span className="text-muted-foreground text-xs">—</span>
-                  )}
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{item.label}</span>
+                {item.active && (
+                  <span className="relative flex h-2 w-2">
+                    <span
+                      className={cn(
+                        'absolute inline-flex h-full w-full animate-ping rounded-full opacity-75',
+                        selected ? 'bg-primary-foreground' : item.accentDot,
+                      )}
+                    />
+                    <span
+                      className={cn(
+                        'relative inline-flex h-2 w-2 rounded-full',
+                        selected ? 'bg-primary-foreground' : item.accentDot,
+                      )}
+                    />
+                  </span>
+                )}
+                {!item.active && item.count > 0 && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.2 font-mono text-[10px] tabular-nums',
+                      selected
+                        ? 'bg-primary-foreground/20 text-primary-foreground'
+                        : 'bg-muted text-foreground/80',
+                    )}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {host && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px]">
+              <Signal className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-muted-foreground">Host</span>
+              <span className="font-mono font-semibold text-foreground">{host}</span>
+              <button
+                type="button"
+                onClick={() => void copyValue(host, 'active-host', `Copied ${host}`)}
+                className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-emerald-500/15 hover:text-foreground"
+                title="Copy active host IP"
+              >
+                {copiedId === 'active-host' ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            </div>
+          )}
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 rounded-lg px-2.5 text-[11px]"
+            onClick={() => void loadInterfaces()}
+            disabled={refreshingIfaces}
+            title="Refresh local network interfaces"
+          >
+            <RefreshCw className={cn('h-3 w-3', refreshingIfaces && 'animate-spin')} />
+            <span className="font-mono">{ifaces.length}</span> NIC{ifaces.length === 1 ? '' : 's'}
+          </Button>
+        </div>
+      </div>
+
+      {/* ── Main 2-Pane Discovery Workspace ── */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60 bg-card/50 shadow-sm lg:flex-row">
+        {/* ══════════════════════════════════════════════════════════════════
+            LEFT RAIL: Live Animated Radar / Sonar + Scanner Controls
+           ══════════════════════════════════════════════════════════════════ */}
+        <aside className="flex w-full shrink-0 flex-col border-b border-border/60 bg-card/85 lg:w-[390px] xl:w-[420px] lg:border-b-0 lg:border-r min-h-0 max-h-[52vh] lg:max-h-none">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3.5 space-y-3.5">
+            {lanMode === 'readerDiscovery' && (
+              <>
+                <ScanRadarStage
+                  variant="radar"
+                  accent="primary"
+                  active={readers.scanning}
+                  foundCount={readers.results.length}
+                  foundLabel={readers.results.length === 1 ? 'reader detected' : 'readers detected'}
+                  percent={readers.progress.total > 0 ? readerMetrics.percent : null}
+                  progressLeftLabel={
+                    readers.scanning
+                      ? `${readers.progress.done} / ${readers.progress.total} hosts probed`
+                      : readers.progress.total > 0
+                        ? `Scanned ${readers.progress.total} hosts`
+                        : undefined
+                  }
+                  progressRightLabel={
+                    readers.progress.total > 0 ? `${readerMetrics.percent}%` : undefined
+                  }
+                  liveTargetText={
+                    readers.scanning
+                      ? readers.currentIp
+                        ? `Probing ${readers.currentIp}`
+                        : 'Initializing sweep…'
+                      : readers.results.length > 0
+                        ? `Last scan: ${readers.results.length} candidate${readers.results.length === 1 ? '' : 's'}`
+                        : 'LLRP · REST · HTTP · Telnet'
+                  }
+                  telemetrySubtext={
+                    readers.scanning && readerMetrics.ratePerSec > 0
+                      ? `${readerMetrics.ratePerSec} hosts/s${readerMetrics.etaLabel ? ` · ETA ${readerMetrics.etaLabel}` : ''}`
+                      : '20+ fixed RFID vendor fingerprints'
+                  }
+                  blips={readerBlips}
+                  selectedBlipId={selectedReaderIp}
+                  onSelectBlip={selectReaderFromBlip}
+                />
+
+                <ScopeConfigPanel
+                  ifaces={ifaces}
+                  mode={readers.mode}
+                  setMode={readers.setMode}
+                  cidr={readers.cidr}
+                  setCidr={readers.setCidr}
+                  startIp={readers.startIp}
+                  setStartIp={readers.setStartIp}
+                  endIp={readers.endIp}
+                  setEndIp={readers.setEndIp}
+                  disabled={readers.scanning}
+                />
+
+                {/* Probe Tuning */}
+                <div className="space-y-2.5 rounded-xl border border-border/50 bg-muted/15 p-3">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Probe Tuning
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">
+                        Parallel (1–80)
+                      </Label>
+                      <Input
+                        value={readers.concurrency}
+                        onChange={(e) => readers.setConcurrency(e.target.value.replace(/\D/g, ''))}
+                        onBlur={() => {
+                          if (!readers.concurrency) readers.setConcurrency('48')
+                        }}
+                        className="h-8 font-mono text-xs bg-background"
+                        disabled={readers.scanning}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">
+                        Timeout (ms)
+                      </Label>
+                      <Input
+                        value={readers.timeoutMs}
+                        onChange={(e) => readers.setTimeoutMs(e.target.value.replace(/\D/g, ''))}
+                        onBlur={() => {
+                          if (!readers.timeoutMs) readers.setTimeoutMs('1200')
+                        }}
+                        className="h-8 font-mono text-xs bg-background"
+                        disabled={readers.scanning}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                    Probes LLRP (5084/5085), FEIG (10001), Impinj REST (14150), HTTP/HTTPS, and
+                    Telnet. Vendor detection is heuristic-based; OEM readers with LLRP open show as
+                    Generic RFID.
+                  </p>
                 </div>
-                <div className="flex-1 truncate text-xs text-muted-foreground">{r.hostname ?? '—'}</div>
-                <div className="w-28 flex justify-end pr-2">
-                  {r.alive && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs px-2"
-                      onClick={() => {
-                        setHost(r.ip)
-                        toast.success(`Host set to ${r.ip}`)
+              </>
+            )}
+
+            {lanMode === 'pingScan' && (
+              <>
+                <ScanRadarStage
+                  variant="radar"
+                  accent="success"
+                  active={scanning}
+                  foundCount={aliveRows.length}
+                  foundLabel={aliveRows.length === 1 ? 'alive host' : 'alive hosts'}
+                  percent={progress.total > 0 ? pingMetrics.percent : null}
+                  progressLeftLabel={
+                    scanning
+                      ? `${progress.done} / ${progress.total} swept`
+                      : progress.total > 0
+                        ? `${aliveRows.length} alive of ${rows.length} scanned`
+                        : undefined
+                  }
+                  progressRightLabel={progress.total > 0 ? `${pingMetrics.percent}%` : undefined}
+                  liveTargetText={
+                    scanning
+                      ? pingCurrentIp
+                        ? `Pinging ${pingCurrentIp}`
+                        : 'Launching ICMP sweep…'
+                      : rows.length > 0
+                        ? `Sweep complete · ${aliveRows.length} active`
+                        : 'ICMP Ping + Reverse PTR'
+                  }
+                  telemetrySubtext={
+                    scanning && pingMetrics.ratePerSec > 0
+                      ? `${pingMetrics.ratePerSec} hosts/s${pingMetrics.etaLabel ? ` · ETA ${pingMetrics.etaLabel}` : ''}`
+                      : 'OS ICMP ping · up to 4,094 hosts per sweep'
+                  }
+                  blips={pingBlips}
+                  selectedBlipId={selectedPingIp}
+                  onSelectBlip={selectPingFromBlip}
+                />
+
+                <ScopeConfigPanel
+                  ifaces={ifaces}
+                  mode={scanMode}
+                  setMode={setScanMode}
+                  cidr={cidr}
+                  setCidr={setCidr}
+                  startIp={rangeStart}
+                  setStartIp={setRangeStart}
+                  endIp={rangeEnd}
+                  setEndIp={setRangeEnd}
+                  disabled={scanning}
+                />
+
+                {/* Concurrency */}
+                <div className="space-y-2 rounded-xl border border-border/50 bg-muted/15 p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-[11px] font-medium text-muted-foreground">
+                      Parallel Workers (1–64)
+                    </Label>
+                    <Input
+                      value={concurrency}
+                      onChange={(e) => setConcurrency(e.target.value.replace(/\D/g, ''))}
+                      onBlur={() => {
+                        if (!concurrency) setConcurrency('40')
                       }}
-                    >
-                      Use
-                    </Button>
-                  )}
+                      className="h-7 w-20 font-mono text-xs text-center bg-background"
+                      disabled={scanning}
+                    />
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                    Hosts blocking ICMP echo may appear offline even when reachable over TCP.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {lanMode === 'udpDiscovery' && (
+              <>
+                <ScanRadarStage
+                  variant="sonar"
+                  accent="info"
+                  active={udp.listening}
+                  foundCount={udp.devices.length}
+                  foundLabel={udp.devices.length === 1 ? 'edge device' : 'edge devices'}
+                  percent={
+                    udpCountdownRatio !== null ? Math.round(udpCountdownRatio * 100) : null
+                  }
+                  progressLeftLabel={
+                    udp.listening ? `Listening UDP :${udp.localPort}` : undefined
+                  }
+                  progressRightLabel={
+                    udpRemainingSec !== null ? `${udpRemainingSec}s left` : undefined
+                  }
+                  liveTargetText={
+                    udp.listening
+                      ? `UDP :${udp.localPort} · ${udpRemainingSec ?? 0}s remaining`
+                      : 'Edge Heartbeat Broadcast Listener'
+                  }
+                  telemetrySubtext={`${udp.rawMessages.length} raw packet${udp.rawMessages.length === 1 ? '' : 's'} captured`}
+                  blips={udpBlips}
+                  selectedBlipId={selectedUdpKey}
+                  onSelectBlip={selectUdpFromBlip}
+                  probePulseKey={udp.probePulseKey}
+                  countdownRatio={udpCountdownRatio}
+                />
+
+                {/* Listener Settings */}
+                <div className="space-y-2.5 rounded-xl border border-border/50 bg-muted/15 p-3">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    UDP Listener
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">
+                        Local Port
+                      </Label>
+                      <Input
+                        value={udp.localPort}
+                        onChange={(e) => udp.setLocalPort(e.target.value.replace(/\D/g, ''))}
+                        className="h-8 font-mono text-xs bg-background"
+                        placeholder="7000"
+                        disabled={udp.listening}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">
+                        Duration (sec)
+                      </Label>
+                      <Input
+                        value={udp.duration}
+                        onChange={(e) => udp.setDuration(e.target.value.replace(/\D/g, ''))}
+                        className="h-8 font-mono text-xs bg-background"
+                        placeholder="60"
+                        disabled={udp.listening}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Broadcast Probe Transmitter */}
+                <div className="space-y-2.5 rounded-xl border border-border/50 bg-muted/15 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Broadcast Probe
+                    </span>
+                    {!udp.listening && (
+                      <span className="text-[10px] text-muted-foreground">Start listener first</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-[1fr_5.5rem] gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">
+                        Target / Broadcast IP
+                      </Label>
+                      <Input
+                        value={udp.probeIp}
+                        onChange={(e) => udp.setProbeIp(e.target.value)}
+                        className="h-8 font-mono text-xs bg-background"
+                        placeholder="255.255.255.255"
+                        disabled={!udp.listening}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">
+                        Port
+                      </Label>
+                      <Input
+                        value={udp.remotePort}
+                        onChange={(e) => udp.setRemotePort(e.target.value.replace(/\D/g, ''))}
+                        className="h-8 font-mono text-xs bg-background"
+                        placeholder="23"
+                        disabled={!udp.listening}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] font-medium text-muted-foreground">
+                      Probe Payload (optional)
+                    </Label>
+                    <Input
+                      value={udp.probeMessage}
+                      onChange={(e) => udp.setProbeMessage(e.target.value)}
+                      className="h-8 font-mono text-xs bg-background"
+                      placeholder="discovery payload…"
+                      disabled={!udp.listening}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="h-8 w-full gap-1.5 text-xs"
+                    disabled={!udp.listening}
+                    onClick={() => void udp.sendProbe()}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send UDP Probe
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Left Rail Sticky Primary Action Footer */}
+          <div className="shrink-0 border-t border-border/50 bg-muted/20 p-3">
+            {lanMode === 'readerDiscovery' && (
+              <div className="flex items-center gap-2">
+                {readers.scanning ? (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="h-9 flex-1 gap-2 text-xs font-semibold shadow-sm"
+                    onClick={() => void readers.stop()}
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    Stop Discovery
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-9 flex-1 gap-2 text-xs font-semibold shadow-sm"
+                    onClick={() => void readers.start()}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    Start Reader Discovery
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  disabled={readers.results.length === 0 && readers.progress.total === 0}
+                  onClick={readers.clear}
+                  title="Clear results"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+
+            {lanMode === 'pingScan' && (
+              <div className="flex items-center gap-2">
+                {scanning ? (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="h-9 flex-1 gap-2 text-xs font-semibold shadow-sm"
+                    onClick={() => void stopPingScan()}
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    Stop Sweep
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-9 flex-1 gap-2 text-xs font-semibold shadow-sm"
+                    onClick={() => void startPingScan()}
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Start Ping Sweep
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  disabled={rows.length === 0}
+                  onClick={clearPingResults}
+                  title="Clear results"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+
+            {lanMode === 'udpDiscovery' && (
+              <div className="flex items-center gap-2">
+                {udp.listening ? (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="h-9 flex-1 gap-2 text-xs font-semibold shadow-sm"
+                    onClick={() => void udp.stopDiscovery()}
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    Stop Listening
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-9 flex-1 gap-2 text-xs font-semibold shadow-sm"
+                    onClick={() => void udp.startDiscovery()}
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    Start Listening
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  disabled={udp.devices.length === 0 && udp.rawMessages.length === 0}
+                  onClick={udp.clearDevices}
+                  title="Clear devices & packets"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* ══════════════════════════════════════════════════════════════════
+            RIGHT STAGE: Live Filterable Results, Cards & Subnet Matrix
+           ══════════════════════════════════════════════════════════════════ */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/50">
+          {/* ── 1. RFID Readers Results Stage ── */}
+          {lanMode === 'readerDiscovery' && (
+            <>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-card/70 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                  <div className="relative flex-1 min-w-[170px] max-w-xs">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={readerQuery}
+                      onChange={(e) => setReaderQuery(e.target.value)}
+                      placeholder="Filter IP, vendor, port…"
+                      className="h-7 pl-8 pr-7 text-xs bg-background"
+                    />
+                    {readerQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setReaderQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        aria-label="Clear filter"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="inline-flex rounded-lg border border-border/60 bg-background/80 p-0.5 text-[10.5px]">
+                    {(['all', 'high', 'medium', 'low'] as const).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setConfidenceFilter(lvl)}
+                        className={cn(
+                          'rounded-md px-2 py-0.5 capitalize font-medium transition-colors',
+                          confidenceFilter === lvl
+                            ? 'bg-primary/15 text-primary'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={filteredReaders.length === 0}
+                    onClick={() =>
+                      void copyValue(
+                        filteredReaders.map((r) => r.ip).join('\n'),
+                        'copy-reader-ips',
+                        `Copied ${filteredReaders.length} reader IP(s)`,
+                      )
+                    }
+                  >
+                    {copiedId === 'copy-reader-ips' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    Copy IPs
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={filteredReaders.length === 0}
+                    onClick={() => {
+                      const csv = toCsv(
+                        ['IP', 'Vendor', 'Confidence', 'Open Ports', 'Service Hint', 'Reason', 'URL'],
+                        filteredReaders.map((r) => [
+                          r.ip,
+                          r.vendorLabel || r.vendor,
+                          r.confidence,
+                          r.openPorts.join(' '),
+                          r.title || r.server || '',
+                          r.reason,
+                          r.url || '',
+                        ]),
+                      )
+                      downloadTextFile(`rfid-readers-${Date.now()}.csv`, csv)
+                      toast.success('Exported RFID readers CSV')
+                    }}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    CSV
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
-        </ScrollArea>
-      </div>
-        </TabsContent>
-      </Tabs>
 
-      {host && (
-        <p className="text-xs text-muted-foreground shrink-0">
-          Current host: <span className="font-mono [font-family:var(--font-mono)] text-foreground">{host}</span>
-        </p>
-      )}
+              <div className="min-h-0 flex-1 overflow-y-auto p-3.5 space-y-2.5">
+                {filteredReaders.length === 0 ? (
+                  <div className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 text-center">
+                    <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-border/60 bg-card shadow-xs">
+                      {readers.scanning && (
+                        <span className="lan-blip-ping absolute inset-0 rounded-2xl border border-primary/50" />
+                      )}
+                      <ShieldCheck
+                        className={cn(
+                          'h-7 w-7',
+                          readers.scanning ? 'text-primary animate-pulse' : 'text-muted-foreground/60',
+                        )}
+                      />
+                    </div>
+                    <div className="space-y-1 max-w-sm">
+                      <p className="text-sm font-medium text-foreground">
+                        {readers.scanning
+                          ? 'Scanning subnet for RFID readers…'
+                          : readers.results.length > 0
+                            ? 'No readers match your current filter'
+                            : 'Ready to discover RFID readers'}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {readers.scanning
+                          ? `Probing LLRP, REST, HTTP, and Telnet ports (${readers.progress.done}/${readers.progress.total}). Matches will stream in live.`
+                          : readers.results.length > 0
+                            ? 'Try clearing your search or switching confidence filter to All.'
+                            : 'Choose a subnet on the left and start discovery to detect fixed readers across 20+ vendors.'}
+                      </p>
+                    </div>
+                    {!readers.scanning && readers.results.length === 0 && (
+                      <Button size="sm" className="gap-1.5 text-xs" onClick={() => void readers.start()}>
+                        <Search className="h-3.5 w-3.5" />
+                        Start Reader Discovery
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  filteredReaders.map((r) => {
+                    const isCurrent = host === r.ip
+                    const isSelected = selectedReaderIp === r.ip
+                    const confClass =
+                      r.confidence === 'high'
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : r.confidence === 'medium'
+                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          : 'border-border/70 bg-muted/50 text-muted-foreground'
+
+                    return (
+                      <div
+                        key={r.ip}
+                        id={`lan-reader-${r.ip}`}
+                        onClick={() => setSelectedReaderIp(r.ip)}
+                        className={cn(
+                          'lan-row-enter group rounded-xl border p-3 transition-all cursor-pointer',
+                          isCurrent
+                            ? 'border-emerald-500/50 bg-emerald-500/[0.06] shadow-xs'
+                            : isSelected
+                              ? 'border-primary/60 bg-primary/[0.05] shadow-xs'
+                              : 'border-border/60 bg-card/80 hover:border-primary/35 hover:bg-card',
+                        )}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <VendorLogo vendor={r.vendor} size={36} />
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-sm font-semibold tracking-tight text-foreground">
+                                  {r.ip}
+                                </span>
+                                <span className="text-xs font-medium text-foreground/85 truncate">
+                                  {r.vendorLabel || r.vendor}
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className={cn('rounded-full px-2 py-0 text-[10px] capitalize', confClass)}
+                                >
+                                  {r.confidence} confidence
+                                </Badge>
+                                {isCurrent && (
+                                  <Badge className="rounded-full bg-emerald-600 text-white px-2 py-0 text-[10px] gap-1">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Active Host
+                                  </Badge>
+                                )}
+                              </div>
+
+                              {/* Open Ports Chips */}
+                              {r.openPorts.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {r.openPorts.map((port) => (
+                                    <span
+                                      key={port}
+                                      className={cn(
+                                        'rounded-md border px-1.5 py-0.5 font-mono text-[10px]',
+                                        port === 5084 || port === 5085 || port === 14150 || port === 10001
+                                          ? 'border-primary/35 bg-primary/10 text-primary font-medium'
+                                          : 'border-border/60 bg-muted/40 text-muted-foreground',
+                                      )}
+                                    >
+                                      {formatPortLabel(port)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Service Banner & Fingerprint Reason */}
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                                {(r.title || r.server) && (
+                                  <span className="font-mono text-foreground/75 truncate max-w-md">
+                                    {r.title || r.server}
+                                  </span>
+                                )}
+                                <span className="truncate">{r.reason}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Row Actions */}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {r.url && (
+                              <a
+                                href={r.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                                title={`Open ${r.url}`}
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                void copyValue(r.ip, `ip-${r.ip}`, `Copied ${r.ip}`)
+                              }}
+                              title="Copy IP address"
+                            >
+                              {copiedId === `ip-${r.ip}` ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant={isCurrent ? 'secondary' : 'default'}
+                              size="sm"
+                              className="h-7 px-2.5 text-xs"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                applyHost(r.ip)
+                              }}
+                            >
+                              {isCurrent ? 'In Use' : 'Use Host'}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ── 2. Ping Scan Results Stage (List + Subnet Matrix) ── */}
+          {lanMode === 'pingScan' && (
+            <>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-card/70 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                  <div className="relative flex-1 min-w-[160px] max-w-xs">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={pingQuery}
+                      onChange={(e) => setPingQuery(e.target.value)}
+                      placeholder="Filter IP or PTR hostname…"
+                      className="h-7 pl-8 pr-7 text-xs bg-background"
+                    />
+                    {pingQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setPingQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        aria-label="Clear filter"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setAliveOnly((v) => !v)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                      aliveOnly
+                        ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                        : 'border-border/60 bg-background text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Alive only ({aliveRows.length})
+                  </button>
+
+                  {/* List vs Subnet Matrix toggle */}
+                  <div className="inline-flex rounded-lg border border-border/60 bg-background/80 p-0.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setPingView('list')}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                        pingView === 'list'
+                          ? 'bg-primary/15 text-primary'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Server className="h-3 w-3" />
+                      List
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPingView('matrix')}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                        pingView === 'matrix'
+                          ? 'bg-primary/15 text-primary'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <LayoutGrid className="h-3 w-3" />
+                      Matrix
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={aliveRows.length === 0}
+                    onClick={() =>
+                      void copyValue(
+                        aliveRows.map((r) => r.ip).join('\n'),
+                        'copy-alive-ips',
+                        `Copied ${aliveRows.length} alive IP(s)`,
+                      )
+                    }
+                  >
+                    {copiedId === 'copy-alive-ips' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    Copy Alive
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={filteredPingRows.length === 0}
+                    onClick={() => {
+                      const csv = toCsv(
+                        ['IP', 'Status', 'Hostname'],
+                        filteredPingRows.map((r) => [r.ip, r.alive ? 'Alive' : 'Offline', r.hostname ?? '']),
+                      )
+                      downloadTextFile(`lan-ping-scan-${Date.now()}.csv`, csv)
+                      toast.success('Exported ping scan CSV')
+                    }}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    CSV
+                  </Button>
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {pingView === 'list' ? (
+                  filteredPingRows.length === 0 ? (
+                    <div className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 p-6 text-center">
+                      <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-border/60 bg-card shadow-xs">
+                        {scanning && (
+                          <span className="lan-blip-ping absolute inset-0 rounded-2xl border border-emerald-400/50" />
+                        )}
+                        <Radar
+                          className={cn(
+                            'h-7 w-7',
+                            scanning ? 'text-emerald-500 animate-spin' : 'text-muted-foreground/60',
+                          )}
+                        />
+                      </div>
+                      <div className="space-y-1 max-w-sm">
+                        <p className="text-sm font-medium text-foreground">
+                          {scanning
+                            ? 'Sweeping subnet for responsive hosts…'
+                            : rows.length > 0
+                              ? 'No hosts match your filter'
+                              : 'Ready for ICMP Ping Sweep'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {scanning
+                            ? `Swept ${progress.done} of ${progress.total} addresses. Alive hosts will appear immediately.`
+                            : rows.length > 0
+                              ? 'Disable "Alive only" or clear your search filter to view all scanned addresses.'
+                              : 'Pick a local subnet or IP range on the left and start sweeping.'}
+                        </p>
+                      </div>
+                      {!scanning && rows.length === 0 && (
+                        <Button size="sm" className="gap-1.5 text-xs" onClick={() => void startPingScan()}>
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          Start Ping Sweep
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="min-w-[460px]">
+                      <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/50 bg-card/95 backdrop-blur-xs px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <div className="w-40">IP Address</div>
+                        <div className="w-24">Status</div>
+                        <div className="flex-1">Hostname (PTR)</div>
+                        <div className="w-32 text-right">Action</div>
+                      </div>
+                      {filteredPingRows.map((r) => {
+                        const isCurrent = host === r.ip
+                        const isSelected = selectedPingIp === r.ip
+                        return (
+                          <div
+                            key={r.ip}
+                            id={`lan-ping-${r.ip}`}
+                            onClick={() => setSelectedPingIp(r.ip)}
+                            className={cn(
+                              'lan-row-enter flex items-center gap-3 border-b border-border/25 px-4 py-2 text-xs transition-colors cursor-pointer',
+                              isCurrent
+                                ? 'bg-emerald-500/10'
+                                : isSelected
+                                  ? 'bg-primary/8'
+                                  : r.alive
+                                    ? 'bg-emerald-500/[0.03] hover:bg-emerald-500/[0.07]'
+                                    : 'opacity-55 hover:opacity-85 hover:bg-muted/30',
+                            )}
+                          >
+                            <div className="flex w-40 items-center gap-2 font-mono font-medium text-foreground truncate">
+                              <span
+                                className={cn(
+                                  'h-2 w-2 shrink-0 rounded-full',
+                                  r.alive
+                                    ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.7)]'
+                                    : 'bg-muted-foreground/40',
+                                )}
+                              />
+                              <span className="truncate">{r.ip}</span>
+                            </div>
+                            <div className="w-24">
+                              {r.alive ? (
+                                <Badge
+                                  variant="outline"
+                                  className="rounded-full border-emerald-500/35 bg-emerald-500/10 px-2 py-0 text-[10px] text-emerald-700 dark:text-emerald-300"
+                                >
+                                  {isCurrent ? 'Active' : 'Alive'}
+                                </Badge>
+                              ) : (
+                                <span className="font-mono text-[11px] text-muted-foreground">Offline</span>
+                              )}
+                            </div>
+                            <div className="flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                              {r.hostname ?? '—'}
+                            </div>
+                            <div className="flex w-32 items-center justify-end gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void copyValue(r.ip, `ping-ip-${r.ip}`, `Copied ${r.ip}`)
+                                }}
+                                title="Copy IP"
+                              >
+                                {copiedId === `ping-ip-${r.ip}` ? (
+                                  <Check className="h-3 w-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </Button>
+                              {r.alive && (
+                                <Button
+                                  type="button"
+                                  variant={isCurrent ? 'secondary' : 'outline'}
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    applyHost(r.ip)
+                                  }}
+                                >
+                                  {isCurrent ? 'In Use' : 'Use'}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                ) : (
+                  /* ── Interactive Subnet Matrix View ── */
+                  <div className="p-3.5 space-y-3">
+                    {rows.length === 0 ? (
+                      <div className="flex min-h-[240px] flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+                        <LayoutGrid className="h-7 w-7 opacity-40" />
+                        <p>Start a ping sweep to watch subnet tiles light up live in the matrix.</p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <div className="flex items-center gap-3">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+                              Alive ({aliveRows.length})
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2.5 w-2.5 rounded-xs bg-muted border border-border/60" />
+                              Offline ({rows.length - aliveRows.length})
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2.5 w-2.5 rounded-xs bg-primary" />
+                              Current Host
+                            </span>
+                          </div>
+                          <span className="font-mono">{matrixRows.length} tiles shown</span>
+                        </div>
+
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(54px,1fr))] gap-1.5">
+                          {matrixRows.map((r) => {
+                            const lastOctet = r.ip.split('.').pop() ?? r.ip
+                            const isCurrent = host === r.ip
+                            const isSelected = selectedPingIp === r.ip
+                            return (
+                              <button
+                                key={r.ip}
+                                id={`lan-ping-${r.ip}`}
+                                type="button"
+                                onClick={() => setSelectedPingIp(r.ip)}
+                                onDoubleClick={() => {
+                                  if (r.alive) applyHost(r.ip)
+                                }}
+                                title={`${r.ip}${r.hostname ? ` (${r.hostname})` : ''} — ${r.alive ? 'Alive' : 'Offline'}`}
+                                className={cn(
+                                  'flex h-9 flex-col items-center justify-center rounded-lg border font-mono text-[11px] transition-all hover:scale-105',
+                                  isCurrent
+                                    ? 'border-primary bg-primary text-primary-foreground font-semibold shadow-sm'
+                                    : r.alive
+                                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-500/25'
+                                      : 'border-border/40 bg-muted/25 text-muted-foreground/70 hover:bg-muted/50',
+                                  isSelected && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
+                                )}
+                              >
+                                <span>.{lastOctet}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Matrix Selected Tile Footer Bar */}
+              {pingView === 'matrix' && selectedPingRow && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/50 bg-card/85 px-4 py-2 text-xs">
+                  <div className="flex items-center gap-2 font-mono min-w-0">
+                    <span
+                      className={cn(
+                        'h-2 w-2 rounded-full shrink-0',
+                        selectedPingRow.alive ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                      )}
+                    />
+                    <span className="font-semibold text-foreground">{selectedPingRow.ip}</span>
+                    {selectedPingRow.hostname && (
+                      <span className="truncate text-muted-foreground">· {selectedPingRow.hostname}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1 px-2 text-xs"
+                      onClick={() =>
+                        void copyValue(selectedPingRow.ip, 'matrix-sel-ip', `Copied ${selectedPingRow.ip}`)
+                      }
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy
+                    </Button>
+                    {selectedPingRow.alive && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => applyHost(selectedPingRow.ip)}
+                      >
+                        Use Host
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ── 3. Edge Discovery (UDP) Results Stage ── */}
+          {lanMode === 'udpDiscovery' && (
+            <>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-card/70 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                  <div className="inline-flex rounded-lg border border-border/60 bg-background/80 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => udp.setView('devices')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
+                        udp.view === 'devices'
+                          ? 'bg-primary/15 text-primary'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Radio className="h-3 w-3" />
+                      Devices ({udp.devices.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => udp.setView('raw')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors',
+                        udp.view === 'raw'
+                          ? 'bg-primary/15 text-primary'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Terminal className="h-3 w-3" />
+                      Raw Packets ({udp.rawMessages.length})
+                    </button>
+                  </div>
+
+                  <div className="relative flex-1 min-w-[160px] max-w-xs">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={udpQuery}
+                      onChange={(e) => setUdpQuery(e.target.value)}
+                      placeholder={
+                        udp.view === 'devices' ? 'Filter IP, MAC, GUID, version…' : 'Filter raw payload…'
+                      }
+                      className="h-7 pl-8 pr-7 text-xs bg-background"
+                    />
+                    {udpQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setUdpQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        aria-label="Clear filter"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-xs"
+                  disabled={udp.devices.length === 0}
+                  onClick={() =>
+                    void copyValue(
+                      udp.devices.map((d) => d.ip).join('\n'),
+                      'copy-udp-ips',
+                      `Copied ${udp.devices.length} Edge IP(s)`,
+                    )
+                  }
+                >
+                  {copiedId === 'copy-udp-ips' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  Copy IPs
+                </Button>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto p-3.5 space-y-2.5">
+                {udp.view === 'devices' ? (
+                  filteredUdpDevices.length === 0 ? (
+                    <div className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 text-center">
+                      <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-border/60 bg-card shadow-xs">
+                        {udp.listening && (
+                          <span className="lan-blip-ping absolute inset-0 rounded-2xl border border-[hsl(var(--info)/0.5)]" />
+                        )}
+                        <Radio
+                          className={cn(
+                            'h-7 w-7',
+                            udp.listening ? 'text-[hsl(var(--info))] animate-pulse' : 'text-muted-foreground/60',
+                          )}
+                        />
+                      </div>
+                      <div className="space-y-1 max-w-sm">
+                        <p className="text-sm font-medium text-foreground">
+                          {udp.listening
+                            ? `Listening for Edge broadcasts on UDP :${udp.localPort}…`
+                            : udp.devices.length > 0
+                              ? 'No devices match your filter'
+                              : 'Ready for UDP Edge Discovery'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {udp.listening
+                            ? 'Waiting for device heartbeats. You can also send an active broadcast probe from the left rail.'
+                            : 'Start listening on UDP port 7000 to capture heartbeats from Edge devices on your network.'}
+                        </p>
+                      </div>
+                      {!udp.listening && udp.devices.length === 0 && (
+                        <Button size="sm" className="gap-1.5 text-xs" onClick={() => void udp.startDiscovery()}>
+                          <Radio className="h-3.5 w-3.5" />
+                          Start Listening
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    filteredUdpDevices.map((d) => {
+                      const key = d.mac || d.ip
+                      const isCurrent = host === d.ip
+                      const isSelected = selectedUdpKey === key
+                      const hasErrors = Boolean(d.errors && d.errors.trim())
+                      return (
+                        <div
+                          key={key}
+                          id={`lan-udp-${key}`}
+                          onClick={() => setSelectedUdpKey(key)}
+                          className={cn(
+                            'lan-row-enter rounded-xl border p-3 transition-all cursor-pointer',
+                            isCurrent
+                              ? 'border-emerald-500/50 bg-emerald-500/[0.06] shadow-xs'
+                              : isSelected
+                                ? 'border-[hsl(var(--info)/0.6)] bg-[hsl(var(--info)/0.07)] shadow-xs'
+                                : 'border-border/60 bg-card/80 hover:border-[hsl(var(--info)/0.4)] hover:bg-card',
+                          )}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="relative flex h-2.5 w-2.5">
+                                  {now - d.discoveredAt < 5000 && (
+                                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[hsl(var(--info))] opacity-75" />
+                                  )}
+                                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[hsl(var(--info))]" />
+                                </span>
+                                <span className="font-mono text-sm font-semibold text-foreground">
+                                  {d.ip}
+                                  {d.port ? <span className="text-muted-foreground">:{d.port}</span> : null}
+                                </span>
+                                {d.name && (
+                                  <span className="text-xs font-medium text-foreground/85 truncate">
+                                    {d.name}
+                                  </span>
+                                )}
+                                {d.version && (
+                                  <Badge variant="secondary" className="rounded-full font-mono text-[10px] px-2 py-0">
+                                    v{d.version}
+                                  </Badge>
+                                )}
+                                {isCurrent && (
+                                  <Badge className="rounded-full bg-emerald-600 text-white px-2 py-0 text-[10px] gap-1">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Active Host
+                                  </Badge>
+                                )}
+                                {hasErrors && (
+                                  <Badge
+                                    variant="outline"
+                                    className="rounded-full border-destructive/40 bg-destructive/10 text-destructive px-2 py-0 text-[10px] gap-1"
+                                  >
+                                    <AlertCircle className="h-2.5 w-2.5" />
+                                    {d.errors}
+                                  </Badge>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] sm:grid-cols-3">
+                                <div className="min-w-0">
+                                  <span className="text-muted-foreground">MAC </span>
+                                  <span className="font-mono text-foreground">{d.mac || '—'}</span>
+                                </div>
+                                <div className="min-w-0 truncate">
+                                  <span className="text-muted-foreground">GUID </span>
+                                  <span className="font-mono text-foreground/85">{d.guid || '—'}</span>
+                                </div>
+                                <div className="min-w-0 flex items-center gap-1 text-muted-foreground">
+                                  <Activity className="h-3 w-3 shrink-0 text-[hsl(var(--info))]" />
+                                  <span>{formatAgo(d.discoveredAt, now)}</span>
+                                </div>
+                              </div>
+
+                              {d.lastPDUpdate && (
+                                <p className="font-mono text-[10.5px] text-muted-foreground">
+                                  Last PD Update: {d.lastPDUpdate}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void copyValue(d.ip, `udp-ip-${key}`, `Copied ${d.ip}`)
+                                }}
+                                title="Copy IP"
+                              >
+                                {copiedId === `udp-ip-${key}` ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant={isCurrent ? 'secondary' : 'default'}
+                                size="sm"
+                                className="h-7 px-2.5 text-xs"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  applyHost(d.ip)
+                                }}
+                              >
+                                {isCurrent ? 'In Use' : 'Use Host'}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })
+                  )
+                ) : (
+                  /* ── Raw UDP Packet Stream ── */
+                  <div className="space-y-2 font-mono text-xs">
+                    {filteredUdpRaw.length === 0 ? (
+                      <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 text-center text-muted-foreground">
+                        <Terminal className="h-6 w-6 opacity-40" />
+                        <p className="font-sans text-xs">No raw UDP packets captured yet.</p>
+                      </div>
+                    ) : (
+                      filteredUdpRaw.map((m, idx) => (
+                        <div
+                          key={`${m.timestamp}-${idx}`}
+                          className="lan-row-enter rounded-xl border border-border/50 bg-card/80 p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-[hsl(var(--info))]">
+                                {m.from}:{m.fromPort}
+                              </span>
+                              <span>·</span>
+                              <span>{new Date(m.timestamp).toLocaleTimeString()}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void copyValue(m.data, `raw-${idx}`, 'Raw packet copied')}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] hover:bg-muted hover:text-foreground"
+                            >
+                              {copiedId === `raw-${idx}` ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              Copy
+                            </button>
+                          </div>
+                          <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/35 p-2 text-[11px] leading-relaxed text-foreground/85">
+                            {m.data}
+                          </pre>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

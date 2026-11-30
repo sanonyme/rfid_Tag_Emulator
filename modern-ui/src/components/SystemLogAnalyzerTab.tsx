@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 
 // ---------------------------------------------------------------------------
 // Small, dependency-free SVG line chart
@@ -516,6 +517,33 @@ export function SystemLogAnalyzerTab() {
   const [cpuZoom, setCpuZoom] = useState<ZoomWindow>(null)
   const [memZoom, setMemZoom] = useState<ZoomWindow>(null)
   const [exporting, setExporting] = useState(false)
+  const [importedTextLog, setImportedTextLog] = useState<{ fileName: string; lines: string[] } | null>(null)
+  const [importedLogFilter, setImportedLogFilter] = useState('')
+
+  useEffect(() => {
+    return crossTabBridge.onAction('open-log-analyzer', (action) => {
+      try {
+        const parsed = parseSystemInfoCsv(action.content)
+        if (parsed.rows.length > 0) {
+          setResult(parsed)
+          setFileName(action.fileName)
+          setImportedTextLog(null)
+          setCpuZoom(null)
+          setMemZoom(null)
+          toast.success(`Loaded ${parsed.rows.length.toLocaleString()} rows from ${action.fileName}`)
+          return
+        }
+      } catch {
+        // Not a system_info CSV; display as searchable text log below
+      }
+      setImportedTextLog({
+        fileName: action.fileName,
+        lines: action.content.split(/\r?\n/),
+      })
+      setImportedLogFilter('')
+      toast.success(`Opened ${action.fileName} in Log Analyzer`)
+    })
+  }, [])
 
   const loadFile = useCallback(async (file: File) => {
     setParsing(true)
@@ -715,6 +743,52 @@ export function SystemLogAnalyzerTab() {
 
   return (
     <div className="stagger-children space-y-6">
+      {importedTextLog && (
+        <Card className="border-primary/40">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-sm font-mono">
+                <Activity className="h-4 w-4 text-primary" />
+                {importedTextLog.fileName}
+                <span className="text-xs font-normal text-muted-foreground">
+                  ({importedTextLog.lines.length} lines)
+                </span>
+              </CardTitle>
+              <div className="flex items-center gap-2">
+                <input
+                  value={importedLogFilter}
+                  onChange={(e) => setImportedLogFilter(e.target.value)}
+                  placeholder="Filter lines (error, warn, etc.)…"
+                  className="h-7 w-56 rounded-md border border-border/60 bg-background px-2 font-mono text-xs"
+                />
+                <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setImportedTextLog(null)}>
+                  <Trash2 className="mr-1 h-3.5 w-3.5" />
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="max-h-80 overflow-auto rounded-lg border border-border/60 bg-zinc-950/95 p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
+              {importedTextLog.lines
+                .filter((line) => !importedLogFilter.trim() || line.toLowerCase().includes(importedLogFilter.toLowerCase()))
+                .slice(0, 1500)
+                .map((line, i) => (
+                  <div
+                    key={i}
+                    className={cn(
+                      'whitespace-pre-wrap break-all',
+                      /error|fatal|exception|fail/i.test(line) && 'text-rose-400',
+                      /warn/i.test(line) && 'text-amber-300',
+                    )}
+                  >
+                    {line}
+                  </div>
+                ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

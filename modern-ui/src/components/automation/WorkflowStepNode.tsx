@@ -17,9 +17,10 @@ import {
   RotateCw,
   Pause,
   Pin,
+  ArrowUpRight,
 } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { resolveNodePolicy, type AutomationStep } from '@/lib/automation-types'
+import { isTriggerNodeType, resolveNodePolicy, type AutomationStep } from '@/lib/automation-types'
 import {
   COMMENT_HEIGHT,
   COMMENT_WIDTH,
@@ -57,6 +58,7 @@ export interface WorkflowStepNodeData extends Record<string, unknown> {
   onDuplicate: (id: string) => void
   onToggleDisable: (id: string, disabled: boolean) => void
   onRunNode: (id: string, singleNode: boolean) => void
+  onOpenSubWorkflow?: (sequenceId: string) => void
 }
 
 export type WorkflowStepFlowNode = Node<WorkflowStepNodeData, 'workflowStep'>
@@ -99,9 +101,19 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
     onDuplicate,
     onToggleDisable,
     onRunNode,
+    onOpenSubWorkflow,
   } = data
 
   const visual = NODE_VISUAL_STYLES[step.type]
+  const isTrigger = isTriggerNodeType(step.type)
+  const subWorkflowTargetId =
+    step.type === 'CALL_SEQUENCE'
+      ? step.params.callSequenceId
+      : step.type === 'FOR_EACH'
+        ? step.params.forEachSequenceId
+        : step.type === 'LOOP_N'
+          ? step.params.loopSequenceId
+          : undefined
   const Icon = visual.Icon
   const outputs = getNodeOutputs(step)
   const outputsKey = outputs.map((o) => o.handle).join('|')
@@ -224,6 +236,7 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
       className={cn(
         'flex flex-col transition-opacity duration-150',
         compactMode && 'rounded-full',
+        !compactMode && isTrigger && 'rounded-l-[28px] border-l-4',
         dimmed && 'opacity-20',
         isSearchMatch && 'ring-2 ring-amber-400 ring-offset-2 ring-offset-background',
         disabled && 'opacity-55 saturate-50 border-dashed',
@@ -293,15 +306,15 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
           and render their labeled branch source handles in dedicated rows below. */}
       {isMultiBranch ? (
         <>
-          <BaseHandle type="target" position={Position.Left} id="in" />
+          {!isTrigger && <BaseHandle type="target" position={Position.Left} id="in" />}
           <BaseHandle type="target" position={Position.Top} id="top" />
           <BaseHandle type="target" position={Position.Bottom} id="bottom" />
         </>
       ) : (
         <>
-          <BaseHandle type="source" position={Position.Left} id="in" />
-          <BaseHandle type="source" position={Position.Top} id="top" />
-          <BaseHandle type="source" position={Position.Bottom} id="bottom" />
+          {!isTrigger && <BaseHandle type="source" position={Position.Left} id="in" />}
+          {!isTrigger && <BaseHandle type="source" position={Position.Top} id="top" />}
+          {!isTrigger && <BaseHandle type="source" position={Position.Bottom} id="bottom" />}
           {outputs[0] && (
             <BaseHandle
               type="source"
@@ -432,6 +445,21 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
               {summary.outputVar}
             </span>
           </div>
+        )}
+
+        {subWorkflowTargetId && onOpenSubWorkflow && sequenceNameById.has(subWorkflowTargetId) && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenSubWorkflow(subWorkflowTargetId)
+            }}
+            className="mt-1 inline-flex items-center gap-1 self-start rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/20 transition-colors"
+            title={`Jump to sub-workflow "${sequenceNameById.get(subWorkflowTargetId)}"`}
+          >
+            Open sub-workflow
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
         )}
       </BaseNodeContent>
       )}

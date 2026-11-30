@@ -56,6 +56,24 @@ import { formatSftpSize } from './sftp-column-format'
 import { SftpFileViewerDialog } from './SftpFileViewerDialog'
 import { SftpFileDiffDialog } from './SftpFileDiffDialog'
 import { SftpChecksumDialog } from './SftpChecksumDialog'
+import { SftpTransferQueueBar } from './SftpTransferQueueBar'
+import {
+  SftpGrepDialog,
+  SftpLogTailDialog,
+  SftpSyncDialog,
+  SftpDiskUsageDialog,
+  SftpBatchRenameDialog,
+  SftpPresignDialog,
+  SftpCrossCopyDialog,
+  type OpenRemoteSessionInfo,
+} from './SftpPowerDialogs'
+import {
+  resolveConflictPath,
+  type ConflictPolicy,
+  type TransferQueueItem,
+} from '@/lib/sftp-transfer-queue'
+import type { SyncFileEntry, SyncPlanItem } from '@/lib/sftp-sync'
+import { crossTabBridge } from '@/lib/cross-tab-bridge'
 import {
   loadFavorites,
   toggleFavorite,
@@ -223,11 +241,17 @@ interface SftpSessionPanelProps {
   tabId: string
   isActive: boolean
   defaultHost: string
+  otherSessions?: OpenRemoteSessionInfo[]
+  pendingNavigatePath?: string | null
+  onClearPendingNavigatePath?: () => void
   onConnectionChange?: (info: {
     connected: boolean
     host?: string
     port?: number
     label?: string
+    protocol?: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat'
+    sessionId?: string
+    currentDir?: string
   }) => void
   onRegisterDisconnect?: (fn: () => Promise<void>) => void
   onUnregisterDisconnect?: () => void
@@ -237,6 +261,9 @@ export function SftpSessionPanel({
   tabId,
   isActive,
   defaultHost,
+  otherSessions = [],
+  pendingNavigatePath,
+  onClearPendingNavigatePath,
   onConnectionChange,
   onRegisterDisconnect,
   onUnregisterDisconnect,
@@ -295,44 +322,53 @@ export function SftpSessionPanel({
 
   const [connected, setConnected] = useState(false)
   const [connecting, setConnecting] = useState(false)
+  const [uploadTargetDir, setUploadTargetDir] = useState('/')
 
   useEffect(() => {
-    if (!isActive) return
     if (connected) {
       const label = isObjectStoreProtocol(protocol)
         ? s3ConnectionLabel(s3Bucket, s3Prefix)
         : protocol === 'ftp'
           ? `ftp://${host}:${sftpPort}`
           : `${host}:${sftpPort}`
-      publishStatus('sftp', {
-        status: 'connected',
-        host: isObjectStoreProtocol(protocol) ? s3Bucket || undefined : host || undefined,
-        port: isObjectStoreProtocol(protocol) ? undefined : parseInt(sftpPort, 10) || (protocol === 'ftp' ? 21 : 22),
-        label: protocolShortLabel(protocol),
-      })
+      if (isActive) {
+        publishStatus('sftp', {
+          status: 'connected',
+          host: isObjectStoreProtocol(protocol) ? s3Bucket || undefined : host || undefined,
+          port: isObjectStoreProtocol(protocol) ? undefined : parseInt(sftpPort, 10) || (protocol === 'ftp' ? 21 : 22),
+          label: protocolShortLabel(protocol),
+        })
+      }
+      const effectiveProtocol: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat' =
+        protocol === 'ftp' && ftpSecure !== 'off' ? 'ftps' : protocol
       onConnectionChange?.({
         connected: true,
         host: isObjectStoreProtocol(protocol) ? s3Bucket || undefined : host || undefined,
         port: isObjectStoreProtocol(protocol) ? undefined : parseInt(sftpPort, 10) || (protocol === 'ftp' ? 21 : 22),
         label,
+        protocol: effectiveProtocol,
+        sessionId: sessionId ?? undefined,
+        currentDir: uploadTargetDir,
       })
     } else if (connecting) {
-      publishStatus('sftp', {
-        status: 'connecting',
-        host: isObjectStoreProtocol(protocol) ? s3Bucket || undefined : host || undefined,
-        label: protocolShortLabel(protocol),
-      })
+      if (isActive) {
+        publishStatus('sftp', {
+          status: 'connecting',
+          host: isObjectStoreProtocol(protocol) ? s3Bucket || undefined : host || undefined,
+          label: protocolShortLabel(protocol),
+        })
+      }
       onConnectionChange?.({
         connected: false,
         host: isObjectStoreProtocol(protocol) ? s3Bucket || undefined : host || undefined,
         label: 'Connecting…',
       })
     } else {
-      clearStatus('sftp')
+      if (isActive) clearStatus('sftp')
       onConnectionChange?.({ connected: false, label: 'New connection' })
     }
     return () => { /* keep status across re-renders */ }
-  }, [connected, connecting, host, sftpPort, isActive, onConnectionChange, protocol, s3Bucket, s3Prefix])
+  }, [connected, connecting, host, sftpPort, isActive, onConnectionChange, protocol, ftpSecure, sessionId, uploadTargetDir, s3Bucket, s3Prefix])
 
   useEffect(() => {
     if (!isActive) return
@@ -342,7 +378,6 @@ export function SftpSessionPanel({
 
   const [tree, setTree] = useState<SftpFileNode[]>([])
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
-  const [uploadTargetDir, setUploadTargetDir] = useState('/')
   const [dropHighlightPath, setDropHighlightPath] = useState<string | null>(null)
   const [expandedPaths, setExpandedPaths] = useState(() => new Set<string>())
   const [sortKey, setSortKey] = useState<SftpSortKey>('name')
@@ -373,6 +408,22 @@ export function SftpSessionPanel({
   const [editPath, setEditPath] = useState<string | null>(null)
 
   const [transferQueue, setTransferQueue] = useState<TransferItem[]>([])
+  const [queueItems, setQueueItems] = useState<TransferQueueItem[]>([])
+  const [queuePaused, setQueuePaused] = useState(false)
+  const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>('overwrite')
+
+  // Power dialogs state (grep, tail -f, sync, disk usage, batch rename, presign, cross-copy, symlink)
+  const [grepOpen, setGrepOpen] = useState(false)
+  const [tailPath, setTailPath] = useState<string | null>(null)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [diskUsageOpen, setDiskUsageOpen] = useState(false)
+  const [batchRenameOpen, setBatchRenameOpen] = useState(false)
+  const [presignPath, setPresignPath] = useState<string | null>(null)
+  const [crossCopyPath, setCrossCopyPath] = useState<string | null>(null)
+  const [symlinkOpen, setSymlinkOpen] = useState(false)
+  const [symlinkTarget, setSymlinkTarget] = useState('')
+  const [symlinkLinkPath, setSymlinkLinkPath] = useState('')
+  const [symlinkBusy, setSymlinkBusy] = useState(false)
 
   const [liveUpload, setLiveUpload] = useState<LiveUploadProgress | null>(null)
   const liveUploadDismissTimer = useRef<NodeJS.Timeout | null>(null)
@@ -502,16 +553,52 @@ export function SftpSessionPanel({
 
   const nextOpId = () => `${tabId}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
 
-  const pushTransfer = useCallback((item: Omit<TransferItem, 'status' | 'progress'>) => {
-    setTransferQueue((q) => [
-      ...q,
-      { ...item, status: 'running', progress: 0 },
-    ])
-  }, [])
+  const pushTransfer = useCallback(
+    (
+      item: Omit<TransferItem, 'status' | 'progress'> & {
+        sourcePath?: string
+        destPath?: string
+        bytesTotal?: number
+      },
+    ) => {
+      setTransferQueue((q) => [
+        ...q,
+        { id: item.id, label: item.label, kind: item.kind, status: 'running', progress: 0 },
+      ])
+      setQueueItems((q) => [
+        ...q,
+        {
+          id: item.id,
+          direction: item.kind,
+          name: item.label,
+          sourcePath: item.sourcePath ?? item.label,
+          destPath: item.destPath ?? uploadTargetDir,
+          status: 'running',
+          loaded: 0,
+          total: item.bytesTotal ?? 0,
+          startedAt: Date.now(),
+        },
+      ])
+    },
+    [uploadTargetDir],
+  )
 
   const updateTransfer = useCallback(
     (id: string, patch: Partial<Pick<TransferItem, 'status' | 'progress' | 'error'>>) => {
       setTransferQueue((q) => q.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+      setQueueItems((q) =>
+        q.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                status: patch.status ?? t.status,
+                error: patch.error !== undefined ? patch.error : t.error,
+                loaded: patch.status === 'done' ? Math.max(t.loaded, t.total) : t.loaded,
+                finishedAt: patch.status === 'done' || patch.status === 'error' ? Date.now() : t.finishedAt,
+              }
+            : t,
+        ),
+      )
     },
     [],
   )
@@ -522,6 +609,13 @@ export function SftpSessionPanel({
       const pct = total > 0 ? Math.min(100, Math.round((100 * loaded) / total)) : 0
       setTransferQueue((q) =>
         q.map((t) => (t.id === operationId ? { ...t, progress: pct } : t)),
+      )
+      setQueueItems((q) =>
+        q.map((t) =>
+          t.id === operationId
+            ? { ...t, loaded, total: total || t.total }
+            : t,
+        ),
       )
       setLiveUpload((prev) => {
         if (!prev || prev.id !== operationId) return prev
@@ -1884,6 +1978,273 @@ export function SftpSessionPanel({
     setMoveOpen(true)
   }, [handleSelectNode])
 
+  // Cross-tab "Open in Files" navigation
+  useEffect(() => {
+    if (!isActive || !connected || !pendingNavigatePath) return
+    void navigateRemotePath(pendingNavigatePath)
+    onClearPendingNavigatePath?.()
+  }, [isActive, connected, pendingNavigatePath, navigateRemotePath, onClearPendingNavigatePath])
+
+  const effectiveProtocol: 'sftp' | 'ftp' | 'ftps' | 's3' | 's3compat' =
+    protocol === 'ftp' && ftpSecure !== 'off' ? 'ftps' : protocol
+
+  const handleCompressRemote = useCallback(
+    async (node: SftpFileNode, format: 'tar.gz' | 'zip') => {
+      if (!sessionId || !api?.sftpArchiveOp) return
+      const ext = format === 'tar.gz' ? '.tar.gz' : '.zip'
+      const destArchive = posixJoin(parentDir(node.path), `${node.name}${ext}`)
+      const tId = toast.loading(`Compressing ${node.name}…`)
+      const res = await api.sftpArchiveOp(sessionId, {
+        op: 'compress',
+        paths: [node.path],
+        destPath: destArchive,
+        format,
+      })
+      toast.dismiss(tId)
+      if (res.ok) {
+        toast.success(`Created ${destArchive}`)
+        await refreshDirectory(parentDir(node.path), true)
+      } else {
+        toast.error(res.error)
+      }
+    },
+    [sessionId, api, refreshDirectory],
+  )
+
+  const handleExtractRemote = useCallback(
+    async (node: SftpFileNode) => {
+      if (!sessionId || !api?.sftpArchiveOp) return
+      const destDir = parentDir(node.path)
+      const tId = toast.loading(`Extracting ${node.name}…`)
+      const res = await api.sftpArchiveOp(sessionId, {
+        op: 'extract',
+        paths: [node.path],
+        destPath: destDir,
+      })
+      toast.dismiss(tId)
+      if (res.ok) {
+        toast.success(`Extracted into ${destDir}`)
+        await refreshDirectory(destDir, true)
+      } else {
+        toast.error(res.error)
+      }
+    },
+    [sessionId, api, refreshDirectory],
+  )
+
+  const handleOpenSymlink = useCallback((node: SftpFileNode) => {
+    setSymlinkTarget(node.path)
+    setSymlinkLinkPath(posixJoin(parentDir(node.path), `${node.name}-link`))
+    setSymlinkOpen(true)
+  }, [])
+
+  const submitSymlink = useCallback(async () => {
+    if (!sessionId || !api?.sftpCreateSymlink || !symlinkTarget.trim() || !symlinkLinkPath.trim()) return
+    setSymlinkBusy(true)
+    try {
+      const res = await api.sftpCreateSymlink(sessionId, symlinkTarget.trim(), symlinkLinkPath.trim())
+      if (res.ok) {
+        toast.success(`Symlink created at ${symlinkLinkPath.trim()}`)
+        setSymlinkOpen(false)
+        await refreshDirectory(parentDir(symlinkLinkPath.trim()), true)
+      } else {
+        toast.error(res.error)
+      }
+    } finally {
+      setSymlinkBusy(false)
+    }
+  }, [sessionId, api, symlinkTarget, symlinkLinkPath, refreshDirectory])
+
+  const handleOpenTerminalHere = useCallback(
+    (remoteDir?: string) => {
+      const targetDir = remoteDir || uploadTargetDir || '/'
+      crossTabBridge.dispatch({
+        kind: 'open-terminal-ssh',
+        host: isObjectStoreProtocol(protocol) ? undefined : host || undefined,
+        port: isObjectStoreProtocol(protocol) ? undefined : parseInt(sftpPort, 10) || 22,
+        username: isObjectStoreProtocol(protocol) ? undefined : sftpUser || undefined,
+        remoteDir: targetDir,
+      })
+      toast.success(`Opening terminal at ${targetDir}`)
+    },
+    [uploadTargetDir, protocol, host, sftpPort, sftpUser],
+  )
+
+  const handleAutomateNode = useCallback(
+    (node: SftpFileNode) => {
+      crossTabBridge.dispatch({
+        kind: 'automate-file-path',
+        protocol: effectiveProtocol,
+        remotePath: node.path,
+        isFolder: node.type === 'folder',
+        mode: 'transfer',
+        connection: isObjectStoreProtocol(protocol)
+          ? {
+              protocol: protocol as 's3' | 's3compat',
+              bucket: s3Bucket,
+              region: s3Region,
+              endpoint: s3Endpoint || undefined,
+            }
+          : {
+              protocol: 'sftp',
+              host,
+              port: sftpPort,
+              user: sftpUser,
+            },
+      })
+      toast.success(`Sent ${node.name} to Automation`)
+    },
+    [effectiveProtocol, protocol, host, sftpPort, sftpUser, s3Bucket, s3Region, s3Endpoint],
+  )
+
+  const handleOpenRemotePathFromGrep = useCallback(
+    async (remotePath: string) => {
+      const name = remotePath.split('/').pop() || remotePath
+      const synthetic: SftpFileNode = {
+        path: remotePath,
+        name,
+        type: 'file',
+        extension: fileExtension(name),
+        loaded: true,
+      }
+      await handleInspectFile(synthetic)
+    },
+    [handleInspectFile],
+  )
+
+  const currentRemoteFolderNodes = useMemo(() => {
+    if (uploadTargetDir === '/') return tree
+    const folder = findNode(tree, uploadTargetDir)
+    return folder?.children ?? []
+  }, [tree, uploadTargetDir])
+
+  const syncLocalEntries = useMemo<SyncFileEntry[]>(
+    () =>
+      localRows
+        .filter((r) => r.type === 'file')
+        .map((r) => ({
+          name: r.name,
+          type: 'file' as const,
+          size: r.sizeBytes ?? 0,
+          mtime: r.mtimeSec ?? 0,
+        })),
+    [localRows],
+  )
+
+  const syncRemoteEntries = useMemo<SyncFileEntry[]>(
+    () =>
+      currentRemoteFolderNodes
+        .filter((n) => n.type === 'file')
+        .map((n) => ({
+          name: n.name,
+          type: 'file' as const,
+          size: n.sizeBytes ?? 0,
+          mtime: n.mtimeSec ?? 0,
+        })),
+    [currentRemoteFolderNodes],
+  )
+
+  const handleExecuteSync = useCallback(
+    async (items: SyncPlanItem[]) => {
+      const client = sftpRef.current
+      if (!client || !localCwd) {
+        toast.error('Select a local folder first')
+        return
+      }
+      let okCount = 0
+      const existingRemoteNames = new Set(currentRemoteFolderNodes.map((n) => n.name))
+      for (const item of items) {
+        if (queuePaused) break
+        const localPath = joinLocalDir(localCwd, item.name)
+        let remotePath = posixJoin(uploadTargetDir, item.name)
+        if (item.action === 'upload-new' || item.action === 'upload-newer') {
+          if (conflictPolicy === 'skip' && existingRemoteNames.has(item.name)) continue
+          if (conflictPolicy === 'keep-both' && existingRemoteNames.has(item.name)) {
+            const resolved = resolveConflictPath(remotePath, 'keep-both')
+            if (!resolved) continue
+            remotePath = resolved
+          }
+          const id = nextOpId()
+          pushTransfer({
+            id,
+            label: `Sync ↑ ${item.name}`,
+            kind: 'upload',
+            sourcePath: localPath,
+            destPath: remotePath,
+            bytesTotal: item.localSize ?? 0,
+          })
+          const r = await client.uploadFromLocal(localPath, remotePath, id, localRoot ?? undefined)
+          if (r.ok) {
+            updateTransfer(id, { status: 'done', progress: 100 })
+            okCount++
+          } else {
+            updateTransfer(id, { status: 'error', error: r.error })
+          }
+        } else if (item.action === 'download-new' || item.action === 'download-newer') {
+          const id = nextOpId()
+          pushTransfer({
+            id,
+            label: `Sync ↓ ${item.name}`,
+            kind: 'download',
+            sourcePath: remotePath,
+            destPath: localPath,
+            bytesTotal: item.remoteSize ?? 0,
+          })
+          const r = await client.downloadToPath(remotePath, localPath, id, localRoot ?? undefined)
+          if (r.ok) {
+            updateTransfer(id, { status: 'done', progress: 100 })
+            okCount++
+          } else {
+            updateTransfer(id, { status: 'error', error: r.error })
+          }
+        } else if (item.action === 'delete-remote') {
+          const r = await client.unlink(remotePath)
+          if (r.ok) okCount++
+        }
+      }
+      toast.success(`Synced ${okCount} of ${items.length} file(s)`)
+      await refreshDirectory(uploadTargetDir, true)
+    },
+    [localCwd, localRoot, uploadTargetDir, currentRemoteFolderNodes, conflictPolicy, queuePaused, pushTransfer, updateTransfer, refreshDirectory],
+  )
+
+  const handleBatchRenameApply = useCallback(
+    async (renames: Array<{ original: string; next: string }>) => {
+      const client = sftpRef.current
+      if (!client?.rename) return
+      let ok = 0
+      for (const r of renames) {
+        const from = posixJoin(uploadTargetDir, r.original)
+        const to = posixJoin(uploadTargetDir, r.next)
+        const res = await client.rename(from, to)
+        if (res.ok) ok++
+        else toast.error(`Rename ${r.original} failed: ${res.error}`)
+      }
+      if (ok > 0) {
+        toast.success(`Renamed ${ok} item(s)`)
+        await refreshDirectory(uploadTargetDir, true)
+      }
+    },
+    [uploadTargetDir, refreshDirectory],
+  )
+
+  const handleRetryQueueItem = useCallback(
+    async (id: string) => {
+      const item = queueItems.find((q) => q.id === id)
+      const client = sftpRef.current
+      if (!item || !client) return
+      updateTransfer(id, { status: 'running', progress: 0, error: undefined })
+      if (item.direction === 'upload' && client.uploadFromLocal) {
+        const r = await client.uploadFromLocal(item.sourcePath, item.destPath, id, localRoot ?? undefined)
+        updateTransfer(id, r.ok ? { status: 'done', progress: 100 } : { status: 'error', error: r.error })
+      } else if (item.direction === 'download' && client.downloadToPath) {
+        const r = await client.downloadToPath(item.sourcePath, item.destPath, id, localRoot ?? undefined)
+        updateTransfer(id, r.ok ? { status: 'done', progress: 100 } : { status: 'error', error: r.error })
+      }
+    },
+    [queueItems, localRoot, updateTransfer],
+  )
+
   const openNode = useCallback(
     (node: SftpFileNode) => {
       const live = findNode(treeRef.current, node.path) ?? node
@@ -2937,6 +3298,11 @@ export function SftpSessionPanel({
         onDiff={() => selectedNode && void handleDiffFile(selectedNode)}
         onChecksum={() => selectedNode && void handleChecksumFile(selectedNode)}
         showMigrate={protocol !== 's3'}
+        onGrep={protocol === 'sftp' ? () => setGrepOpen(true) : undefined}
+        onSync={() => setSyncOpen(true)}
+        onDiskUsage={protocol === 'sftp' || isObjectStoreProtocol(protocol) ? () => setDiskUsageOpen(true) : undefined}
+        onBatchRename={() => setBatchRenameOpen(true)}
+        onOpenTerminal={protocol === 'sftp' ? () => handleOpenTerminalHere(uploadTargetDir) : undefined}
         onDelete={() => {
           if (selectMode && selectedPaths.size > 0) {
             const items = Array.from(selectedPaths)
@@ -3414,41 +3780,23 @@ export function SftpSessionPanel({
         </div>
       </div>
 
-      {/* Compact transfer history — only when dock isn't showing */}
-      <AnimatePresence>
-        {transferQueue.length > 0 && !liveUpload && !transferQueue.some((t) => t.status === 'running') && (() => {
-          const done = transferQueue.filter((t) => t.status === 'done')
-          const errors = transferQueue.filter((t) => t.status === 'error')
-          return (
-            <motion.div
-              key="transfer-summary"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.15 }}
-              className="shrink-0 overflow-hidden"
-            >
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground">
-                <span>
-                  {done.length > 0 ? `${done.length} completed` : null}
-                  {done.length > 0 && errors.length > 0 ? ' · ' : null}
-                  {errors.length > 0 ? (
-                    <span className="text-destructive">{errors.length} failed</span>
-                  ) : null}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setTransferQueue([])}
-                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  title="Clear history"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </motion.div>
-          )
-        })()}
-      </AnimatePresence>
+      {/* Transfer Queue Manager bar (speed, ETA, pause/resume, conflict policy, retry) */}
+      <SftpTransferQueueBar
+        items={queueItems}
+        paused={queuePaused}
+        conflictPolicy={conflictPolicy}
+        onTogglePaused={() => setQueuePaused((p) => !p)}
+        onChangeConflictPolicy={setConflictPolicy}
+        onRetryItem={(id) => void handleRetryQueueItem(id)}
+        onClearDone={() => {
+          setQueueItems((q) => q.filter((i) => i.status !== 'done'))
+          setTransferQueue((q) => q.filter((i) => i.status !== 'done'))
+        }}
+        onRemoveItem={(id) => {
+          setQueueItems((q) => q.filter((i) => i.id !== id))
+          setTransferQueue((q) => q.filter((i) => i.id !== id))
+        }}
+      />
 
       <Dialog open={migrateOpen} onOpenChange={setMigrateOpen}>
         <DialogContent className="sm:max-w-2xl">
@@ -3728,6 +4076,42 @@ export function SftpSessionPanel({
             onChecksum={() => void handleChecksumFile(ctxMenu.node)}
             onToggleFavorite={() => handleToggleFavorite(ctxMenu.node.path)}
             isFavorite={isFavorite(connectionKey, ctxMenu.node.path)}
+            onTailLive={
+              protocol === 'sftp' && ctxMenu.node.type === 'file'
+                ? () => setTailPath(ctxMenu.node.path)
+                : undefined
+            }
+            onCompressTar={
+              protocol === 'sftp' ? () => void handleCompressRemote(ctxMenu.node, 'tar.gz') : undefined
+            }
+            onCompressZip={
+              protocol === 'sftp' ? () => void handleCompressRemote(ctxMenu.node, 'zip') : undefined
+            }
+            onExtractHere={
+              protocol === 'sftp' &&
+              ctxMenu.node.type === 'file' &&
+              /\.(tar\.gz|tgz|tar|zip)$/i.test(ctxMenu.node.name)
+                ? () => void handleExtractRemote(ctxMenu.node)
+                : undefined
+            }
+            onCreateSymlink={protocol === 'sftp' ? () => handleOpenSymlink(ctxMenu.node) : undefined}
+            onPresignLink={
+              isObjectStoreProtocol(protocol) && ctxMenu.node.type === 'file'
+                ? () => setPresignPath(ctxMenu.node.path)
+                : undefined
+            }
+            onCrossCopy={
+              ctxMenu.node.type === 'file' ? () => setCrossCopyPath(ctxMenu.node.path) : undefined
+            }
+            onOpenTerminalHere={
+              protocol === 'sftp'
+                ? () =>
+                    handleOpenTerminalHere(
+                      ctxMenu.node.type === 'folder' ? ctxMenu.node.path : parentDir(ctxMenu.node.path),
+                    )
+                : undefined
+            }
+            onAutomatePath={() => handleAutomateNode(ctxMenu.node)}
           />,
           document.body,
         )}
@@ -3810,6 +4194,115 @@ export function SftpSessionPanel({
         localFilePath={checksumLocalPath}
         localFileName={checksumLocalName}
       />
+
+      {sessionId && (
+        <>
+          <SftpGrepDialog
+            open={grepOpen}
+            onOpenChange={setGrepOpen}
+            sessionId={sessionId}
+            baseDir={uploadTargetDir}
+            onOpenFile={(remotePath) => void handleOpenRemotePathFromGrep(remotePath)}
+          />
+
+          <SftpLogTailDialog
+            open={tailPath !== null}
+            onOpenChange={(v) => {
+              if (!v) setTailPath(null)
+            }}
+            sessionId={sessionId}
+            remotePath={tailPath}
+          />
+
+          <SftpDiskUsageDialog
+            open={diskUsageOpen}
+            onOpenChange={setDiskUsageOpen}
+            protocol={effectiveProtocol}
+            sessionId={sessionId}
+            dirPath={uploadTargetDir}
+          />
+
+          <SftpPresignDialog
+            open={presignPath !== null}
+            onOpenChange={(v) => {
+              if (!v) setPresignPath(null)
+            }}
+            sessionId={sessionId}
+            remotePath={presignPath}
+          />
+
+          <SftpCrossCopyDialog
+            open={crossCopyPath !== null}
+            onOpenChange={(v) => {
+              if (!v) setCrossCopyPath(null)
+            }}
+            srcProtocol={effectiveProtocol}
+            srcSessionId={sessionId}
+            srcPath={crossCopyPath}
+            otherSessions={otherSessions}
+          />
+        </>
+      )}
+
+      <SftpSyncDialog
+        open={syncOpen}
+        onOpenChange={setSyncOpen}
+        localDir={localCwd ?? ''}
+        remoteDir={uploadTargetDir}
+        localEntries={syncLocalEntries}
+        remoteEntries={syncRemoteEntries}
+        onExecuteSync={handleExecuteSync}
+      />
+
+      <SftpBatchRenameDialog
+        open={batchRenameOpen}
+        onOpenChange={setBatchRenameOpen}
+        names={currentRemoteFolderNodes.map((n) => n.name)}
+        onApply={handleBatchRenameApply}
+      />
+
+      <Dialog open={symlinkOpen} onOpenChange={setSymlinkOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Create Symbolic Link</DialogTitle>
+            <DialogDescription>
+              Creates a POSIX symlink on the remote server pointing to the target path.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-1">
+              <Label className="text-xs">Target path</Label>
+              <Input
+                value={symlinkTarget}
+                onChange={(e) => setSymlinkTarget(e.target.value)}
+                className="h-8 font-mono text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Symlink path</Label>
+              <Input
+                value={symlinkLinkPath}
+                onChange={(e) => setSymlinkLinkPath(e.target.value)}
+                className="h-8 font-mono text-xs"
+                autoFocus
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setSymlinkOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={symlinkBusy || !symlinkTarget.trim() || !symlinkLinkPath.trim()}
+              onClick={() => void submitSymlink()}
+            >
+              {symlinkBusy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Create Symlink
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
