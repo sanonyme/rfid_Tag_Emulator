@@ -228,6 +228,112 @@ export function validateSequence(
         }
         break
       }
+      case 'KV_STORE': {
+        const op = p.kvOp ?? 'get'
+        if (op !== 'listKeys' && op !== 'clearNamespace' && !p.kvKey?.trim()) {
+          push(step, 'error', 'KV key is missing')
+        }
+        break
+      }
+      case 'RATE_LIMIT': {
+        if (!p.rlKey?.trim()) push(step, 'error', 'Rate limit key is missing')
+        break
+      }
+      case 'WAIT_EVENT': {
+        if (p.waitEventMode === 'file' && !p.waitFileDir?.trim()) {
+          push(step, 'error', 'Wait for Event folder path is missing')
+        }
+        break
+      }
+      case 'SPEAK': {
+        if (!p.speakText?.trim()) push(step, 'error', 'Speech text is empty')
+        break
+      }
+      case 'COMPARE': {
+        if (!p.compareSaveAs?.trim()) push(step, 'error', 'Save-as variable name is missing')
+        break
+      }
+      case 'AI_PROMPT': {
+        if (!p.aiPrompt?.trim()) push(step, 'error', 'AI prompt text is empty')
+        if ((p.aiProvider ?? 'gemini') !== 'ollama' && !p.aiApiKey?.trim()) {
+          push(step, 'warning', 'AI API key is empty')
+        }
+        break
+      }
+      case 'REPORT': {
+        if ((p.reportFormat ?? 'html') === 'html' && !p.reportOutputPath?.trim()) {
+          push(step, 'error', 'HTML output path is missing')
+        }
+        break
+      }
+      case 'SYSTEM_INFO': {
+        if (!p.sysInfoSaveAs?.trim()) push(step, 'error', 'Save-as variable prefix is missing')
+        break
+      }
+      case 'GIT': {
+        if (!p.gitRepoPath?.trim()) push(step, 'error', 'Git repository path is missing')
+        if (p.gitOp === 'commit' && !p.gitMessage?.trim()) push(step, 'error', 'Git commit message is missing')
+        if (p.gitOp === 'checkout' && !p.gitBranch?.trim()) push(step, 'error', 'Git target branch is missing')
+        break
+      }
+      case 'DOCKER': {
+        const op = p.dockerOp ?? 'ps'
+        if ((op === 'logs' || op === 'start' || op === 'stop' || op === 'restart' || op === 'exec') && !p.dockerContainer?.trim()) {
+          push(step, 'error', 'Docker container name or ID is missing')
+        }
+        if (op === 'exec' && !p.dockerCommand?.trim()) push(step, 'error', 'Docker exec command is missing')
+        break
+      }
+      case 'SCREENSHOT': {
+        if (!p.screenshotSaveAs?.trim()) push(step, 'warning', 'Save-as variable name is empty')
+        break
+      }
+      case 'BROWSER': {
+        if (!p.browserUrl?.trim() && !p.browserScript?.trim()) {
+          push(step, 'error', 'Browser URL or script is empty')
+        }
+        break
+      }
+      case 'SPREADSHEET': {
+        if ((p.sheetBackend ?? 'excel') === 'gsheets') {
+          if (!p.gsheetsId?.trim()) push(step, 'error', 'Google Spreadsheet ID is missing')
+          if (!p.gsheetsRange?.trim()) push(step, 'error', 'Google Sheets range is missing')
+        } else if (!p.sheetPath?.trim()) {
+          push(step, 'error', 'Excel file path is missing')
+        }
+        break
+      }
+      case 'ARCHIVE': {
+        if (!p.archiveSourcePath?.trim()) push(step, 'error', 'Archive source path is missing')
+        if ((p.archiveOp ?? 'zip') === 'unzip' && !p.archiveDestPath?.trim()) {
+          push(step, 'error', 'Unzip destination directory is missing')
+        }
+        break
+      }
+      case 'EMAIL': {
+        if (!p.emailHost?.trim()) push(step, 'error', 'SMTP/IMAP host is missing')
+        if ((p.emailMode ?? 'smtp_send') === 'smtp_send' && !p.emailTo?.trim()) {
+          push(step, 'error', 'Recipient (To) is missing')
+        }
+        break
+      }
+      case 'MQTT': {
+        if (!p.mqttUrl?.trim()) push(step, 'error', 'MQTT broker URL is missing')
+        if (!p.mqttTopic?.trim()) push(step, 'error', 'MQTT topic is missing')
+        break
+      }
+      case 'REDIS': {
+        if (!p.redisUrl?.trim()) push(step, 'error', 'Redis URL is missing')
+        if ((p.redisOp ?? 'get') !== 'custom' && !p.redisKey?.trim()) {
+          push(step, 'error', 'Redis key is missing')
+        }
+        break
+      }
+      case 'KAFKA': {
+        if (!p.kafkaBrokers?.trim()) push(step, 'error', 'Kafka brokers are missing')
+        if (!p.kafkaTopic?.trim()) push(step, 'error', 'Kafka topic is missing')
+        break
+      }
       default:
         break
     }

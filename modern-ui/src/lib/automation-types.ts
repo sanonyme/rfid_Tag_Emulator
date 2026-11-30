@@ -40,6 +40,24 @@ export type ActionType =
   | 'OPEN_APP'
   | 'PROMPT_INPUT'
   | 'PARALLEL_BRANCH'
+  | 'KV_STORE'
+  | 'RATE_LIMIT'
+  | 'WAIT_EVENT'
+  | 'SPEAK'
+  | 'COMPARE'
+  | 'AI_PROMPT'
+  | 'REPORT'
+  | 'SYSTEM_INFO'
+  | 'GIT'
+  | 'DOCKER'
+  | 'SCREENSHOT'
+  | 'BROWSER'
+  | 'SPREADSHEET'
+  | 'ARCHIVE'
+  | 'EMAIL'
+  | 'MQTT'
+  | 'REDIS'
+  | 'KAFKA'
 
 export type FrameColor = 'blue' | 'emerald' | 'amber' | 'purple' | 'cyan' | 'rose' | 'slate'
 
@@ -54,7 +72,8 @@ export interface AutomationFrame {
   notes?: string
 }
 
-export type TriggerType = 'webhook' | 'file_watcher' | 'interval' | 'cron'
+export type TriggerType = 'webhook' | 'file_watcher' | 'interval' | 'cron' | 'email'
+export type TriggerOverlapPolicy = 'replace' | 'skip' | 'queue'
 
 export interface AutomationTrigger {
   id: string
@@ -62,6 +81,8 @@ export interface AutomationTrigger {
   type: TriggerType
   enabled: boolean
   targetSequenceId: string
+  /** What to do when this trigger fires while another run is active. Undefined = legacy 'replace'. */
+  overlapPolicy?: TriggerOverlapPolicy
   // Webhook settings
   webhookPath?: string
   webhookPort?: number
@@ -74,6 +95,15 @@ export interface AutomationTrigger {
   intervalSeconds?: number
   // Cron settings (5-field standard: min hour dom month dow)
   cronExpression?: string
+  // Email IMAP polling trigger settings
+  emailHost?: string
+  emailPort?: number
+  emailSecure?: boolean
+  emailUser?: string
+  emailPass?: string
+  emailMailbox?: string
+  emailPollSec?: number
+  emailSubjectFilter?: string
 }
 
 /** TCP node action mode (mirrors the TCP Client & TCP Server tab). */
@@ -128,6 +158,25 @@ export type ScriptLang = 'auto' | 'ps1' | 'sh' | 'py' | 'js' | 'cmd'
 export type HttpAuthType = 'none' | 'bearer' | 'basic' | 'apiKey' | 'ale'
 export type PromptInputMode = 'text' | 'select' | 'confirm'
 export type ParallelWaitMode = 'all' | 'allSettled' | 'race'
+export type KvStoreOp = 'get' | 'set' | 'delete' | 'incr' | 'append' | 'listKeys' | 'clearNamespace'
+export type RateLimitMode = 'rateLimit' | 'debounce'
+export type RateLimitOnExceed = 'stopSequence' | 'wait' | 'setVar'
+export type WaitEventMode = 'webhook' | 'file' | 'manual'
+export type CompareMode = 'text' | 'json' | 'files'
+export type AiProvider = 'gemini' | 'openai' | 'ollama' | 'openaiCompatible'
+export type ReportFormat = 'html' | 'pdf'
+export type SystemInfoMetric = 'summary' | 'cpu' | 'memory' | 'disk' | 'processes' | 'network' | 'publicIp'
+export type GitOp = 'status' | 'pull' | 'push' | 'commit' | 'checkout' | 'log' | 'diff' | 'custom'
+export type DockerOp = 'ps' | 'logs' | 'start' | 'stop' | 'restart' | 'exec' | 'stats' | 'custom'
+export type ScreenshotMode = 'screenshot' | 'record'
+export type SpreadsheetBackend = 'excel' | 'gsheets'
+export type ExcelOp = 'read' | 'write' | 'append'
+export type GSheetsOp = 'read' | 'append' | 'update'
+export type ArchiveOp = 'zip' | 'unzip' | 'list'
+export type EmailMode = 'smtp_send' | 'imap_fetch'
+export type MqttOp = 'publish' | 'subscribe_one' | 'request_reply'
+export type RedisOp = 'get' | 'set' | 'del' | 'incr' | 'lpush' | 'rpop' | 'publish' | 'custom'
+export type KafkaOp = 'produce' | 'consume_batch'
 export interface ParallelBranchItem {
   label?: string
 }
@@ -650,6 +699,191 @@ export interface AutomationStep {
     onError?: NodeOnError
     /** Free-form note shown in the config dialog (n8n-style node notes). */
     notes?: string
+    /** Pause execution right before this node runs when debugging. */
+    breakpoint?: boolean
+    /** Frozen output variables reused on subsequent runs without executing the node. */
+    pinnedOutput?: Record<string, string>
+    /** Epoch ms when output was pinned. */
+    pinnedAt?: number
+    /** Custom node accent color override */
+    uiColor?: FrameColor
+    /** Custom emoji prefix on node header (up to 4 chars) */
+    uiEmoji?: string
+    /** Custom short badge text on node header (up to 12 chars) */
+    uiBadge?: string
+
+    // --- KV_STORE ---
+    kvOp?: KvStoreOp
+    kvNamespace?: string
+    kvKey?: string
+    kvValue?: string
+    kvSaveAs?: string
+
+    // --- RATE_LIMIT ---
+    rlMode?: RateLimitMode
+    rlKey?: string
+    rlMaxHits?: number
+    rlWindowSec?: number
+    rlOnExceed?: RateLimitOnExceed
+    rlSaveAs?: string
+
+    // --- WAIT_EVENT ---
+    waitEventMode?: WaitEventMode
+    waitWebhookPath?: string
+    waitWebhookPort?: number
+    waitFileDir?: string
+    waitFilePattern?: string
+    /** Uses shared `waitTimeoutMs?: number` below */
+    waitSavePrefix?: string
+    waitManualMessage?: string
+
+    // --- SPEAK ---
+    speakText?: string
+    speakVoice?: string
+    speakRate?: number
+    speakPitch?: number
+    speakWait?: boolean
+
+    // --- COMPARE ---
+    compareMode?: CompareMode
+    compareLeft?: string
+    compareRight?: string
+    compareSaveAs?: string
+    compareFailIfDiff?: boolean
+
+    // --- AI_PROMPT ---
+    aiProvider?: AiProvider
+    aiModel?: string
+    aiApiKey?: string
+    aiBaseUrl?: string
+    aiSystem?: string
+    aiPrompt?: string
+    aiJsonMode?: boolean
+    aiTemperature?: number
+    aiMaxTokens?: number
+    aiSaveAs?: string
+    aiTimeoutMs?: number
+
+    // --- REPORT ---
+    reportTitle?: string
+    reportSubtitle?: string
+    reportSections?: string
+    reportTableJson?: string
+    reportFormat?: ReportFormat
+    reportOutputPath?: string
+    reportSavePathAs?: string
+
+    // --- SYSTEM_INFO ---
+    sysInfoMetric?: SystemInfoMetric
+    sysInfoDiskPath?: string
+    sysInfoSaveAs?: string
+
+    // --- GIT ---
+    gitOp?: GitOp
+    gitRepoPath?: string
+    gitBranch?: string
+    gitMessage?: string
+    gitArgs?: string
+    gitSaveAs?: string
+    gitTimeoutMs?: number
+
+    // --- DOCKER ---
+    dockerOp?: DockerOp
+    dockerContainer?: string
+    dockerCommand?: string
+    dockerTail?: number
+    dockerArgs?: string
+    dockerSaveAs?: string
+    dockerTimeoutMs?: number
+
+    // --- SCREENSHOT ---
+    screenshotMode?: ScreenshotMode
+    screenshotDisplayIndex?: number
+    screenshotDurationSec?: number
+    screenshotOutputPath?: string
+    screenshotSaveAs?: string
+
+    // --- BROWSER ---
+    browserUrl?: string
+    browserScript?: string
+    browserHeadless?: boolean
+    browserTimeoutMs?: number
+    browserSaveAs?: string
+
+    // --- SPREADSHEET ---
+    sheetBackend?: SpreadsheetBackend
+    excelOp?: ExcelOp
+    sheetPath?: string
+    sheetName?: string
+    sheetDataJson?: string
+    sheetSaveAs?: string
+    gsheetsOp?: GSheetsOp
+    gsheetsId?: string
+    gsheetsRange?: string
+    gsheetsToken?: string
+    gsheetsValuesJson?: string
+
+    // --- ARCHIVE ---
+    archiveOp?: ArchiveOp
+    archiveSourcePath?: string
+    archiveDestPath?: string
+    archiveSaveAs?: string
+
+    // --- EMAIL ---
+    emailMode?: EmailMode
+    emailHost?: string
+    emailPort?: number
+    emailSecure?: boolean
+    emailUser?: string
+    emailPass?: string
+    emailFrom?: string
+    emailTo?: string
+    emailSubject?: string
+    emailBody?: string
+    emailHtml?: boolean
+    emailAttachments?: string
+    emailMailbox?: string
+    emailUnseenOnly?: boolean
+    emailLimit?: number
+    emailSaveAs?: string
+    emailTimeoutMs?: number
+
+    // --- MQTT ---
+    mqttOp?: MqttOp
+    mqttUrl?: string
+    mqttUsername?: string
+    mqttPassword?: string
+    mqttTopic?: string
+    mqttReplyTopic?: string
+    mqttPayload?: string
+    mqttQos?: 0 | 1 | 2
+    mqttRetain?: boolean
+    mqttTimeoutMs?: number
+    mqttSaveAs?: string
+
+    // --- REDIS ---
+    redisOp?: RedisOp
+    redisUrl?: string
+    redisKey?: string
+    redisValue?: string
+    redisTtlSec?: number
+    redisCommand?: string
+    redisArgs?: string
+    redisSaveAs?: string
+    redisTimeoutMs?: number
+
+    // --- KAFKA ---
+    kafkaOp?: KafkaOp
+    kafkaBrokers?: string
+    kafkaClientId?: string
+    kafkaTopic?: string
+    kafkaKey?: string
+    kafkaValue?: string
+    kafkaGroupId?: string
+    kafkaMaxMessages?: number
+    kafkaFromBeginning?: boolean
+    kafkaTimeoutMs?: number
+    kafkaSaveAs?: string
 
     duration?: number
     message?: string
@@ -792,6 +1026,10 @@ export interface AutomationStep {
     // --- CALL_SEQUENCE ---
     /** Id of the sequence to run as a sub-routine (shares run variables) */
     callSequenceId?: string
+    /** Named argument templates bound to the target sequence's declared inputs */
+    callArgs?: Record<string, string>
+    /** Optional prefix applied when copying declared outputs after the call returns */
+    callOutputPrefix?: string
 
     /** RUN_SCRIPT */
     scriptPath?: string
@@ -1045,6 +1283,8 @@ export interface AutomationEdge {
   sourceHandle?: string
   /** Optional target port on the destination node: 'in' | 'top' | 'bottom' | 'out' */
   targetHandle?: string
+  /** Optional custom label displayed on the edge */
+  label?: string
 }
 
 /**
@@ -1072,6 +1312,16 @@ export function findNextEdge(
   return undefined
 }
 
+export type SequenceInputType = 'string' | 'number' | 'boolean' | 'json'
+
+export interface SequenceInputParam {
+  name: string
+  type: SequenceInputType
+  required?: boolean
+  default?: string
+  description?: string
+}
+
 export interface AutomationSequence {
   id: string
   name: string
@@ -1086,6 +1336,10 @@ export interface AutomationSequence {
   edges?: AutomationEdge[]
   /** Visual group frames on canvas */
   frames?: AutomationFrame[]
+  /** Typed input parameter declarations when invoked as a sub-workflow */
+  inputs?: SequenceInputParam[]
+  /** Declared output variable names produced by this sub-workflow */
+  outputs?: string[]
 }
 
 export const ALL_ACTION_TYPES: ActionType[] = [
@@ -1130,6 +1384,24 @@ export const ALL_ACTION_TYPES: ActionType[] = [
   'OPEN_APP',
   'PROMPT_INPUT',
   'PARALLEL_BRANCH',
+  'KV_STORE',
+  'RATE_LIMIT',
+  'WAIT_EVENT',
+  'SPEAK',
+  'COMPARE',
+  'AI_PROMPT',
+  'REPORT',
+  'SYSTEM_INFO',
+  'GIT',
+  'DOCKER',
+  'SCREENSHOT',
+  'BROWSER',
+  'SPREADSHEET',
+  'ARCHIVE',
+  'EMAIL',
+  'MQTT',
+  'REDIS',
+  'KAFKA',
 ]
 
 /**
@@ -1225,6 +1497,7 @@ export function parseWorkflowSequences(raw: unknown): AutomationSequence[] | nul
             to: idMap.get(e.to)!,
             sourceHandle: typeof e.sourceHandle === 'string' ? e.sourceHandle : 'out',
             ...(typeof e.targetHandle === 'string' ? { targetHandle: e.targetHandle } : {}),
+            ...(typeof e.label === 'string' && e.label.trim() ? { label: e.label.trim().slice(0, 60) } : {}),
           }))
       : undefined
     const frames: AutomationFrame[] | undefined = Array.isArray(s.frames)
@@ -1241,6 +1514,20 @@ export function parseWorkflowSequences(raw: unknown): AutomationSequence[] | nul
           notes: typeof f.notes === 'string' ? f.notes : undefined,
         }))
       : []
+    const inputs: SequenceInputParam[] | undefined = Array.isArray(s.inputs)
+      ? s.inputs
+          .filter((inp: any) => inp && typeof inp.name === 'string' && inp.name.trim())
+          .map((inp: any) => ({
+            name: String(inp.name).trim(),
+            type: (['string', 'number', 'boolean', 'json'].includes(inp.type) ? inp.type : 'string') as SequenceInputType,
+            ...(inp.required ? { required: true } : {}),
+            ...(typeof inp.default === 'string' ? { default: inp.default } : {}),
+            ...(typeof inp.description === 'string' ? { description: inp.description } : {}),
+          }))
+      : undefined
+    const outputs: string[] | undefined = Array.isArray(s.outputs)
+      ? s.outputs.filter((o: any) => typeof o === 'string' && o.trim()).map((o: string) => o.trim())
+      : undefined
     return {
       id: (typeof s.id === 'string' && seqIdMap.get(s.id)) || crypto.randomUUID(),
       name: String(s.name || 'Imported').slice(0, 100),
@@ -1248,6 +1535,8 @@ export function parseWorkflowSequences(raw: unknown): AutomationSequence[] | nul
       steps,
       edges,
       frames,
+      ...(inputs && inputs.length > 0 ? { inputs } : {}),
+      ...(outputs && outputs.length > 0 ? { outputs } : {}),
     }
   }))
 }
@@ -1301,6 +1590,24 @@ export const DEFAULT_STEP_NAMES: Record<ActionType, string> = {
   OPEN_APP: 'Open URL / File',
   PROMPT_INPUT: 'User Prompt',
   PARALLEL_BRANCH: 'Parallel Fork & Join',
+  KV_STORE: 'Key-Value Store',
+  RATE_LIMIT: 'Rate Limit / Debounce',
+  WAIT_EVENT: 'Wait for Event',
+  SPEAK: 'Text-to-Speech',
+  COMPARE: 'Compare / Diff',
+  AI_PROMPT: 'AI / LLM Prompt',
+  REPORT: 'Generate Report',
+  SYSTEM_INFO: 'System Info',
+  GIT: 'Git Command',
+  DOCKER: 'Docker Control',
+  SCREENSHOT: 'Screenshot / Record',
+  BROWSER: 'Browser Automation',
+  SPREADSHEET: 'Excel / Google Sheets',
+  ARCHIVE: 'Zip / Unzip Archive',
+  EMAIL: 'Email (SMTP / IMAP)',
+  MQTT: 'MQTT Pub / Sub',
+  REDIS: 'Redis Client',
+  KAFKA: 'Kafka Produce / Consume',
 }
 
 export function defaultParamsForType(type: ActionType, extras?: { customPort?: string }): AutomationStep['params'] {
@@ -1689,6 +1996,60 @@ export function defaultParamsForType(type: ActionType, extras?: { customPort?: s
       parallelBranches: [{ label: 'Branch A' }, { label: 'Branch B' }],
       parallelWaitMode: 'all',
     }
+  }
+  if (type === 'KV_STORE') {
+    return { ...base, kvOp: 'get', kvNamespace: 'default', kvKey: 'counter', kvValue: '', kvSaveAs: 'kvValue' }
+  }
+  if (type === 'RATE_LIMIT') {
+    return { ...base, rlMode: 'rateLimit', rlKey: 'alert', rlMaxHits: 1, rlWindowSec: 600, rlOnExceed: 'stopSequence', rlSaveAs: 'rateLimited' }
+  }
+  if (type === 'WAIT_EVENT') {
+    return { ...base, waitEventMode: 'manual', waitWebhookPath: '/wait/resume', waitWebhookPort: 8989, waitFilePattern: '*', waitTimeoutMs: 30000, waitSavePrefix: 'event', waitManualMessage: 'Paused — click Resume to continue' }
+  }
+  if (type === 'SPEAK') {
+    return { ...base, speakText: 'Workflow completed', speakVoice: '', speakRate: 1, speakPitch: 1, speakWait: true }
+  }
+  if (type === 'COMPARE') {
+    return { ...base, compareMode: 'text', compareLeft: '', compareRight: '', compareSaveAs: 'diffResult', compareFailIfDiff: false }
+  }
+  if (type === 'AI_PROMPT') {
+    return { ...base, aiProvider: 'gemini', aiModel: 'gemini-3.8-flash', aiApiKey: '{{secret.GEMINI_API_KEY}}', aiBaseUrl: '', aiSystem: '', aiPrompt: '', aiJsonMode: false, aiTemperature: 0.4, aiMaxTokens: 1024, aiSaveAs: 'aiResponse', aiTimeoutMs: 30000 }
+  }
+  if (type === 'REPORT') {
+    return { ...base, reportTitle: 'Automation Report', reportSubtitle: 'Generated on {{timestamp}}', reportSections: 'Summary\n{{aiResponse}}', reportTableJson: '', reportFormat: 'html', reportOutputPath: '', reportSavePathAs: 'reportPath' }
+  }
+  if (type === 'SYSTEM_INFO') {
+    return { ...base, sysInfoMetric: 'summary', sysInfoDiskPath: '', sysInfoSaveAs: 'sysInfo' }
+  }
+  if (type === 'GIT') {
+    return { ...base, gitOp: 'status', gitRepoPath: '', gitBranch: '', gitMessage: '', gitArgs: '', gitSaveAs: 'gitOutput', gitTimeoutMs: 30000 }
+  }
+  if (type === 'DOCKER') {
+    return { ...base, dockerOp: 'ps', dockerContainer: '', dockerCommand: '', dockerTail: 100, dockerArgs: '', dockerSaveAs: 'dockerOutput', dockerTimeoutMs: 30000 }
+  }
+  if (type === 'SCREENSHOT') {
+    return { ...base, screenshotMode: 'screenshot', screenshotDisplayIndex: 0, screenshotDurationSec: 5, screenshotOutputPath: '', screenshotSaveAs: 'screenshotPath' }
+  }
+  if (type === 'BROWSER') {
+    return { ...base, browserUrl: 'https://example.com', browserScript: 'wait 500\nextract h1 -> heading', browserHeadless: true, browserTimeoutMs: 30000, browserSaveAs: 'browser' }
+  }
+  if (type === 'SPREADSHEET') {
+    return { ...base, sheetBackend: 'excel', excelOp: 'read', sheetPath: '', sheetName: 'Sheet1', sheetDataJson: '[{"name":"Tag1","count":1}]', sheetSaveAs: 'sheetData', gsheetsOp: 'read', gsheetsId: '', gsheetsRange: 'Sheet1!A1:Z50', gsheetsToken: '{{secret.GSHEETS_TOKEN}}', gsheetsValuesJson: '[["A","B"]]' }
+  }
+  if (type === 'ARCHIVE') {
+    return { ...base, archiveOp: 'zip', archiveSourcePath: '', archiveDestPath: '', archiveSaveAs: 'archiveResult' }
+  }
+  if (type === 'EMAIL') {
+    return { ...base, emailMode: 'smtp_send', emailHost: 'smtp.gmail.com', emailPort: 587, emailSecure: false, emailUser: '{{secret.EMAIL_USER}}', emailPass: '{{secret.EMAIL_PASS}}', emailFrom: '', emailTo: '', emailSubject: '', emailBody: '', emailHtml: false, emailAttachments: '', emailMailbox: 'INBOX', emailUnseenOnly: true, emailLimit: 10, emailSaveAs: 'emailResult', emailTimeoutMs: 20000 }
+  }
+  if (type === 'MQTT') {
+    return { ...base, mqttOp: 'publish', mqttUrl: 'mqtt://localhost:1883', mqttUsername: '', mqttPassword: '', mqttTopic: 'rfid/events', mqttReplyTopic: '', mqttPayload: '{"epc":"{{epc}}"}', mqttQos: 0, mqttRetain: false, mqttTimeoutMs: 15000, mqttSaveAs: 'mqttMsg' }
+  }
+  if (type === 'REDIS') {
+    return { ...base, redisOp: 'get', redisUrl: 'redis://127.0.0.1:6379', redisKey: 'mykey', redisValue: '', redisTtlSec: 0, redisCommand: 'PING', redisArgs: '', redisSaveAs: 'redisValue', redisTimeoutMs: 10000 }
+  }
+  if (type === 'KAFKA') {
+    return { ...base, kafkaOp: 'produce', kafkaBrokers: 'localhost:9092', kafkaClientId: 'zeus-rfid', kafkaTopic: 'rfid-tags', kafkaKey: '', kafkaValue: '{"epc":"{{epc}}"}', kafkaGroupId: 'zeus-group', kafkaMaxMessages: 10, kafkaFromBeginning: false, kafkaTimeoutMs: 15000, kafkaSaveAs: 'kafkaResult' }
   }
   return base
 }

@@ -44,7 +44,6 @@ import {
   CornerDownRight,
   MoveRight,
   Frame,
-  Zap,
   AlignHorizontalJustifyCenter,
   AlignVerticalJustifyCenter,
   Copy,
@@ -68,10 +67,18 @@ import {
   AlertCircle,
   Camera,
   Eraser,
-  Key,
+  Bug,
+  StepForward,
+  CircleDot,
+  Save,
+  Focus,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { Label } from '../ui/label'
+import { Switch } from '../ui/switch'
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -87,14 +94,25 @@ import type {
 import {
   COMMENT_HEIGHT,
   COMMENT_WIDTH,
+  computeAutoLayout,
   getNodeHeight,
   getNodeOutputs,
   NODE_WIDTH,
   type LayoutDirection,
   type NodeRunTelemetry,
 } from '@/lib/automation-layout'
+import {
+  CANVAS_THEMES,
+  getCanvasTheme,
+  loadCanvasTheme,
+  saveCanvasTheme,
+  type CanvasThemeId,
+} from '@/lib/automation-canvas-themes'
+import { prefersReducedMotion, type AutomationEffectsSettings } from '@/lib/automation-effects'
 import { NODE_VISUAL_STYLES } from '@/lib/automation-node-styles'
 import type { ValidationIssue } from '@/lib/automation-validation'
+import type { DebugPausedState } from '@/lib/automation-debugger'
+import type { NodeIoRecord, NodeStats } from '@/lib/automation-run-insights'
 import { WorkflowStepNode, type WorkflowStepFlowNode } from './WorkflowStepNode'
 import { WorkflowFrameNode, type WorkflowFrameFlowNode } from './WorkflowFrameNode'
 import { WorkflowEdge, type EdgeStyle, type WorkflowFlowEdge } from './WorkflowEdge'
@@ -216,6 +234,19 @@ export interface AutomationCanvasProps {
   selectedIds: Set<string>
   setSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>
   nodeTelemetry: Record<string, NodeRunTelemetry>
+  nodeIo?: Record<string, NodeIoRecord>
+  nodeStats?: NodeStats
+  edgePulse?: Record<string, { at: number; kind: 'ok' | 'error' }>
+  animatedFlowEnabled?: boolean
+  heatmapEnabled?: boolean
+  onToggleHeatmap?: () => void
+  replayBanner?: { label: string; onStop: () => void } | null
+  debugPaused?: DebugPausedState | null
+  onDebugContinue?: () => void
+  onDebugStep?: () => void
+  onDebugRun?: () => void
+  onToggleBreakpoint?: (ids: Set<string>) => void
+  onInspectNodeData?: (stepId: string) => void
   onClearTelemetry: () => void
   validationIssues: ValidationIssue[]
   currentRunningStepId: string | null
@@ -237,10 +268,14 @@ export interface AutomationCanvasProps {
   canRedo: boolean
   onUndo: () => void
   onRedo: () => void
-  activeTriggerCount: number
-  onOpenTriggers: () => void
-  vaultCount: number
-  onOpenVault: () => void
+  queuedCount?: number
+  focusRequest?: { stepId: string; nonce: number } | null
+  onSaveSnippet?: (ids: Set<string>) => void
+  focusMode?: boolean
+  onToggleFocusMode?: () => void
+  effects?: AutomationEffectsSettings
+  onChangeEffects?: (next: AutomationEffectsSettings) => void
+  onUpdateEdgeLabel?: (edgeId: string, label: string) => void
   hasClipboard: boolean
   onPositionsCommit: (updates: Map<string, { x: number; y: number }>) => void
   onAddEdge: (from: string, to: string, sourceHandle: string, targetHandle?: string) => void
@@ -274,6 +309,16 @@ export interface AutomationCanvasProps {
   onRequestConnectNewNode: (fromStepId: string, sourceHandle: string, pos: { x: number; y: number }) => void
   onRun: () => void
   onStop: () => void
+  /** Studio section: 'sequence' (default) or 'parallel' (n8n-style independent workflows) */
+  studioSection?: 'sequence' | 'parallel'
+  /** Whether the currently viewed workflow is actively running in Parallel mode */
+  selectedSeqRunning?: boolean
+  /** Compact status badge for the currently viewed workflow in Parallel mode */
+  selectedSeqStatusLabel?: string
+  /** Execute the currently viewed workflow independently */
+  onExecuteSelected?: () => void
+  /** Stop only the currently viewed workflow */
+  onStopSelected?: () => void
 }
 
 function AutomationCanvasInner(props: AutomationCanvasProps) {
@@ -286,6 +331,19 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     selectedIds,
     setSelectedIds,
     nodeTelemetry,
+    nodeIo,
+    nodeStats,
+    edgePulse,
+    animatedFlowEnabled,
+    heatmapEnabled,
+    onToggleHeatmap,
+    replayBanner,
+    debugPaused,
+    onDebugContinue,
+    onDebugStep,
+    onDebugRun,
+    onToggleBreakpoint,
+    onInspectNodeData,
     onClearTelemetry,
     validationIssues,
     currentRunningStepId,
@@ -294,7 +352,6 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     sequenceRunScope,
     checkedSequenceIds,
     runningSeqId,
-    runningSeqIds,
     loopCount,
     customLoopCount,
     runDurationSeconds,
@@ -307,10 +364,14 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     canRedo,
     onUndo,
     onRedo,
-    activeTriggerCount,
-    onOpenTriggers,
-    vaultCount,
-    onOpenVault,
+    queuedCount = 0,
+    focusRequest,
+    onSaveSnippet,
+    focusMode = false,
+    onToggleFocusMode,
+    effects,
+    onChangeEffects,
+    onUpdateEdgeLabel,
     hasClipboard,
     onPositionsCommit,
     onAddEdge,
@@ -338,6 +399,11 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     onRequestConnectNewNode,
     onRun,
     onStop,
+    studioSection = 'sequence',
+    selectedSeqRunning = false,
+    selectedSeqStatusLabel,
+    onExecuteSelected,
+    onStopSelected,
   } = props
 
   const rf = useReactFlow()
@@ -350,6 +416,13 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
   const [snapToGrid, setSnapToGrid] = useState<boolean>(
     () => localStorage.getItem('automation-snap-grid') === '1',
   )
+  const [canvasTheme, setCanvasTheme] = useState<CanvasThemeId>(() => loadCanvasTheme())
+  const [compactMode, setCompactMode] = useState<boolean>(
+    () => localStorage.getItem('automation-compact-nodes') === '1',
+  )
+  const activeTheme = useMemo(() => getCanvasTheme(canvasTheme), [canvasTheme])
+  useEffect(() => { saveCanvasTheme(canvasTheme) }, [canvasTheme])
+  useEffect(() => { localStorage.setItem('automation-compact-nodes', compactMode ? '1' : '0') }, [compactMode])
   const [zoomPct, setZoomPct] = useState(100)
 
   const handleSetViewport = useCallback(
@@ -453,6 +526,27 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     [onSetDisabled],
   )
 
+  const maxDurationMs = useMemo(() => {
+    if (!heatmapEnabled) return 0
+    let max = 0
+    for (const tel of Object.values(nodeTelemetry)) {
+      if (tel.durationMs !== undefined && tel.durationMs > max) max = tel.durationMs
+    }
+    return max
+  }, [heatmapEnabled, nodeTelemetry])
+
+  const focusVisibleIds = useMemo(() => {
+    if (!focusMode || selectedIds.size === 0) return null
+    const set = new Set<string>(selectedIds)
+    for (const e of edges) {
+      if (selectedIds.has(e.from) || selectedIds.has(e.to)) {
+        set.add(e.from)
+        set.add(e.to)
+      }
+    }
+    return set
+  }, [focusMode, selectedIds, edges])
+
   // Build React Flow nodes from frames + steps
   const externalNodes = useMemo<AnyFlowNode[]>(() => {
     const frameNodes: WorkflowFrameFlowNode[] = frames.map((frame) => ({
@@ -469,25 +563,38 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
       },
     }))
 
-    const stepNodes: WorkflowStepFlowNode[] = steps.map((step, index) => ({
-      id: step.id,
-      type: 'workflowStep',
-      position: step.position ?? { x: 60 + index * (NODE_WIDTH + 80), y: 100 },
-      zIndex: 10,
-      selected: selectedIds.has(step.id),
-      data: {
-        step,
-        telemetry: nodeTelemetry[step.id],
-        issues: issuesByStepId.get(step.id),
-        sequenceNameById,
-        isSearchMatch: searchOpen && searchMatches.has(step.id),
-        onConfigure: onConfigureNode,
-        onDelete: handleDeleteSingle,
-        onDuplicate: handleDuplicateSingle,
-        onToggleDisable: handleToggleDisableSingle,
-        onRunNode: onRunFromNode,
-      },
-    }))
+    const stepNodes: WorkflowStepFlowNode[] = steps.map((step, index) => {
+      const io = nodeIo?.[step.id]
+      const tel = nodeTelemetry[step.id]
+      const heat =
+        heatmapEnabled && maxDurationMs > 0 && tel?.durationMs !== undefined
+          ? tel.durationMs / maxDurationMs
+          : undefined
+      return {
+        id: step.id,
+        type: 'workflowStep',
+        position: step.position ?? { x: 60 + index * (NODE_WIDTH + 80), y: 100 },
+        zIndex: 10,
+        selected: selectedIds.has(step.id),
+        data: {
+          step,
+          telemetry: tel,
+          ioPreview: io ? { output: io.output, error: io.error } : undefined,
+          heat,
+          sparklineSamples: nodeStats?.[step.id],
+          compactMode,
+          dimmed: Boolean(focusVisibleIds && !focusVisibleIds.has(step.id)),
+          issues: issuesByStepId.get(step.id),
+          sequenceNameById,
+          isSearchMatch: searchOpen && searchMatches.has(step.id),
+          onConfigure: onConfigureNode,
+          onDelete: handleDeleteSingle,
+          onDuplicate: handleDuplicateSingle,
+          onToggleDisable: handleToggleDisableSingle,
+          onRunNode: onRunFromNode,
+        },
+      }
+    })
 
     return [...frameNodes, ...stepNodes]
   }, [
@@ -496,6 +603,12 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     selectedIds,
     selectedFrameId,
     nodeTelemetry,
+    nodeIo,
+    nodeStats,
+    heatmapEnabled,
+    maxDurationMs,
+    compactMode,
+    focusVisibleIds,
     issuesByStepId,
     sequenceNameById,
     searchOpen,
@@ -510,13 +623,24 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
   ])
 
   // Internal nodes state for 60fps drag responsiveness, synchronized cleanly with externalNodes
+  // without clobbering React Flow v12's internal `measured` dimensions (which causes flicker).
   const [rfNodes, setRfNodes] = useState<AnyFlowNode[]>(externalNodes)
   const draggingRef = useRef(false)
+  const tidyAnimatingRef = useRef(false)
 
   useEffect(() => {
-    if (!draggingRef.current) {
-      setRfNodes(externalNodes)
-    }
+    if (draggingRef.current || tidyAnimatingRef.current) return
+    setRfNodes((prev) => {
+      if (prev.length === 0) return externalNodes
+      const prevById = new Map(prev.map((n) => [n.id, n]))
+      return externalNodes.map((ext) => {
+        const existing = prevById.get(ext.id)
+        if (!existing) return ext
+        return existing.measured
+          ? ({ ...ext, measured: existing.measured } as AnyFlowNode)
+          : ext
+      })
+    })
   }, [externalNodes])
 
   const rfEdges = useMemo<WorkflowFlowEdge[]>(() => {
@@ -552,31 +676,40 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
             edgeStyle,
             sourceHandle: handleId,
             branchLabel: port?.label,
+            customLabel: edge.label,
             strokeColor: port?.strokeColor || undefined,
             isSelfLoop: edge.from === edge.to,
             isActiveFlow: active,
+            dimmed: Boolean(
+              focusVisibleIds && !(selectedIds.has(edge.from) || selectedIds.has(edge.to)),
+            ),
+            pulse: edgePulse?.[edge.id],
+            animatedFlowEnabled,
             onDeleteEdge,
             onInsertOnEdge: onRequestInsertOnEdge,
+            onUpdateEdgeLabel,
           },
         }
       })
-  }, [steps, edges, edgeStyle, selectedEdgeId, isRunning, currentRunningStepId, onDeleteEdge, onRequestInsertOnEdge])
+  }, [steps, edges, edgeStyle, selectedEdgeId, selectedIds, focusVisibleIds, isRunning, currentRunningStepId, edgePulse, animatedFlowEnabled, onDeleteEdge, onRequestInsertOnEdge, onUpdateEdgeLabel])
 
   // Auto-fit when switching sequences
   const lastSeqRef = useRef<string | null>(null)
+  const stepsLenRef = useRef(steps.length)
+  stepsLenRef.current = steps.length
   useEffect(() => {
     if (selectedSequenceId !== lastSeqRef.current) {
       lastSeqRef.current = selectedSequenceId
       setSelectedFrameId(null)
       setSelectedEdgeId(null)
-      if (steps.length > 0) {
+      if (stepsLenRef.current > 0) {
         const t = window.setTimeout(() => {
-          void rf.fitView({ padding: 0.18, maxZoom: 1.15, duration: 220 })
-        }, 40)
+          void rf.fitView({ padding: 0.18, maxZoom: 1.15, duration: 180 })
+        }, 60)
         return () => window.clearTimeout(t)
       }
     }
-  }, [selectedSequenceId, steps.length, rf])
+  }, [selectedSequenceId, rf])
 
   const onNodesChange = useCallback(
     (changes: NodeChange<AnyFlowNode>[]) => {
@@ -761,6 +894,11 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     [steps, rf, setSelectedIds],
   )
 
+  useEffect(() => {
+    if (!focusRequest) return
+    focusNode(focusRequest.stepId)
+  }, [focusRequest, focusNode])
+
   const handleFitView = useCallback(() => {
     void rf.fitView({ padding: 0.18, maxZoom: 1.2, duration: 260 })
   }, [rf])
@@ -781,12 +919,54 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
 
   const handleAutoLayoutAndFit = useCallback(
     (dir: LayoutDirection) => {
-      onAutoLayout(dir)
-      window.setTimeout(() => {
-        void rf.fitView({ padding: 0.16, maxZoom: 1.15, duration: 280 })
-      }, 40)
+      if (steps.length < 2 || prefersReducedMotion()) {
+        onAutoLayout(dir)
+        window.setTimeout(() => {
+          void rf.fitView({ padding: 0.16, maxZoom: 1.15, duration: 280 })
+        }, 40)
+        return
+      }
+      const targetPositions = computeAutoLayout(steps, edges, dir)
+      const startPositions = new Map<string, { x: number; y: number }>()
+      for (const s of steps) {
+        startPositions.set(s.id, s.position ?? { x: 0, y: 0 })
+      }
+      tidyAnimatingRef.current = true
+      const startMs = performance.now()
+      const durationMs = 350
+
+      const tick = (now: number) => {
+        const rawT = Math.min(1, (now - startMs) / durationMs)
+        const eased = 1 - Math.pow(1 - rawT, 3)
+        setRfNodes((prev) =>
+          prev.map((n) => {
+            if (n.type !== 'workflowStep') return n
+            const from = startPositions.get(n.id)
+            const to = targetPositions.get(n.id)
+            if (!from || !to) return n
+            return {
+              ...n,
+              position: {
+                x: Math.round(from.x + (to.x - from.x) * eased),
+                y: Math.round(from.y + (to.y - from.y) * eased),
+              },
+            }
+          }),
+        )
+        if (rawT < 1) {
+          requestAnimationFrame(tick)
+        } else {
+          tidyAnimatingRef.current = false
+          onAutoLayout(dir)
+          window.setTimeout(() => {
+            void rf.fitView({ padding: 0.16, maxZoom: 1.15, duration: 240 })
+          }, 20)
+        }
+      }
+
+      requestAnimationFrame(tick)
     },
-    [onAutoLayout, rf],
+    [steps, edges, onAutoLayout, rf],
   )
 
   const handleExportPng = useCallback(async () => {
@@ -899,12 +1079,35 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
           e.preventDefault()
           if (e.shiftKey) handleZoomToSelection()
           else handleFitView()
+        } else if (e.key === 'F8' && debugPaused && onDebugContinue) {
+          e.preventDefault()
+          onDebugContinue()
+        } else if (e.key === 'F9' && selectedIds.size > 0 && onToggleBreakpoint) {
+          e.preventDefault()
+          onToggleBreakpoint(selectedIds)
+        } else if (e.key === 'F10' && debugPaused && onDebugStep) {
+          e.preventDefault()
+          onDebugStep()
         } else if (e.key === 'Escape') {
+          if (searchOpen) {
+            e.preventDefault()
+            setSearchOpen(false)
+            setSearchQuery('')
+            return
+          }
+          if (validationOpen) {
+            e.preventDefault()
+            setValidationOpen(false)
+            return
+          }
+          if (focusMode && onToggleFocusMode) {
+            e.preventDefault()
+            onToggleFocusMode()
+            return
+          }
           setSelectedIds(new Set())
           setSelectedFrameId(null)
           setSelectedEdgeId(null)
-          setSearchOpen(false)
-          setValidationOpen(false)
         }
       }
     },
@@ -915,6 +1118,14 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
       snapToGrid,
       steps,
       hasClipboard,
+      debugPaused,
+      searchOpen,
+      validationOpen,
+      focusMode,
+      onToggleFocusMode,
+      onDebugContinue,
+      onDebugStep,
+      onToggleBreakpoint,
       onUndo,
       onRedo,
       onCopySteps,
@@ -930,6 +1141,47 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
       handleZoomToSelection,
     ],
   )
+
+  // Window-level debugger hotkeys (F8 / F10 work even if focus is outside the canvas div)
+  useEffect(() => {
+    if (!debugPaused) return
+    const onWinDebugKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return
+      }
+      if (e.key === 'F8' && onDebugContinue) {
+        e.preventDefault()
+        onDebugContinue()
+      } else if (e.key === 'F10' && onDebugStep) {
+        e.preventDefault()
+        onDebugStep()
+      }
+    }
+    window.addEventListener('keydown', onWinDebugKey)
+    return () => window.removeEventListener('keydown', onWinDebugKey)
+  }, [debugPaused, onDebugContinue, onDebugStep])
+
+  // Window-level Escape exits Focus Mode even when canvas is unfocused (unless a modal/overlay is open)
+  useEffect(() => {
+    if (!focusMode || !onToggleFocusMode) return
+    const onFocusEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return
+      if (searchOpen || validationOpen) return
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return
+      }
+      if (document.querySelector('[role="dialog"], [data-node-palette], [data-command-palette]')) {
+        return
+      }
+      e.preventDefault()
+      onToggleFocusMode()
+    }
+    window.addEventListener('keydown', onFocusEsc)
+    return () => window.removeEventListener('keydown', onFocusEsc)
+  }, [focusMode, onToggleFocusMode, searchOpen, validationOpen])
 
   const cycleGridStyle = () => {
     setGridStyle((g) => (g === 'dots' ? 'lines' : g === 'lines' ? 'none' : 'dots'))
@@ -961,6 +1213,25 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
           shortcut: 'Dbl-Click',
           onClick: () => onConfigureNode(ctxMenu.nodeId!),
         },
+        ...(onInspectNodeData
+          ? [
+              {
+                label: 'Inspect data',
+                icon: <Search className="h-3.5 w-3.5" />,
+                onClick: () => onInspectNodeData(ctxMenu.nodeId!),
+              },
+            ]
+          : []),
+        ...(onToggleBreakpoint && ctxStep?.type !== 'COMMENT'
+          ? [
+              {
+                label: ctxStep?.params.breakpoint ? 'Remove breakpoint' : 'Set breakpoint',
+                icon: <CircleDot className="h-3.5 w-3.5 text-rose-500" />,
+                shortcut: 'F9',
+                onClick: () => onToggleBreakpoint(targetIds),
+              },
+            ]
+          : []),
         {
           label: isRunning ? 'Stop & run from here' : 'Run from here',
           icon: <Play className="h-3.5 w-3.5" />,
@@ -1018,6 +1289,15 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
           icon: <Frame className="h-3.5 w-3.5" />,
           onClick: onCreateFrameFromSelected,
         },
+        ...(onSaveSnippet
+          ? [
+              {
+                label: 'Save as snippet',
+                icon: <Save className="h-3.5 w-3.5" />,
+                onClick: () => onSaveSnippet(targetIds),
+              },
+            ]
+          : []),
         {
           label: 'Zoom to selection',
           icon: <Maximize className="h-3.5 w-3.5" />,
@@ -1093,12 +1373,15 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
     selectedSequenceId,
     hasClipboard,
     onConfigureNode,
+    onInspectNodeData,
+    onToggleBreakpoint,
     onRunFromNode,
     onDuplicateSteps,
     onCopySteps,
     onSetDisabled,
     onAlignSelected,
     onCreateFrameFromSelected,
+    onSaveSnippet,
     onDeleteSteps,
     onOpenPaletteAt,
     onAddFrame,
@@ -1169,13 +1452,21 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
         maxZoom={2}
         deleteKeyCode={null}
         proOptions={{ hideAttribution: true }}
-        className="zeus-flow-canvas zeus-crisp-flow"
+        className={cn('zeus-flow-canvas zeus-crisp-flow', activeTheme.wrapperClass)}
       >
-        {gridStyle !== 'none' && (
+        {gridStyle !== 'none' && activeTheme.bgVariant !== 'none' && (
           <Background
-            variant={gridStyle === 'lines' ? BackgroundVariant.Lines : BackgroundVariant.Dots}
-            gap={GRID_SIZE}
-            size={gridStyle === 'lines' ? 1 : 1.15}
+            variant={
+              canvasTheme === 'default'
+                ? gridStyle === 'lines'
+                  ? BackgroundVariant.Lines
+                  : BackgroundVariant.Dots
+                : activeTheme.bgVariant === 'lines'
+                  ? BackgroundVariant.Lines
+                  : BackgroundVariant.Dots
+            }
+            gap={canvasTheme === 'default' ? GRID_SIZE : activeTheme.gap}
+            size={canvasTheme === 'default' ? (gridStyle === 'lines' ? 1 : 1.15) : activeTheme.dotSize}
             color="hsl(var(--muted-foreground) / 0.22)"
           />
         )}
@@ -1232,7 +1523,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
             </Tooltip>
           </div>
 
-          {/* Dagre Auto-Layout + Links */}
+          {/* Dagre Auto-Layout + Links + Frame */}
           <div className="flex items-center gap-0.5 rounded-xl border border-border/60 bg-card/90 p-1 shadow-sm backdrop-blur-md">
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1244,7 +1535,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
                   disabled={steps.length < 2}
                 >
                   <ArrowRightLeft className="h-3.5 w-3.5 text-primary" />
-                  <span className="hidden xl:inline">Tidy LR</span>
+                  <span className="hidden xl:inline">Tidy</span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Auto-layout horizontally (Dagre)</TooltipContent>
@@ -1280,121 +1571,20 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
               </TooltipTrigger>
               <TooltipContent side="bottom">Clear all connections</TooltipContent>
             </Tooltip>
-          </div>
-
-          {/* Edge Style / Grid / Snap / Fit */}
-          <div className="flex items-center gap-0.5 rounded-xl border border-border/60 bg-card/90 p-1 shadow-sm backdrop-blur-md">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 gap-1 rounded-lg px-2 text-xs" onClick={onCycleEdgeStyle}>
-                  {edgeStyle === 'curved' ? (
-                    <Spline className="h-3.5 w-3.5" />
-                  ) : edgeStyle === 'step' ? (
-                    <CornerDownRight className="h-3.5 w-3.5" />
-                  ) : (
-                    <MoveRight className="h-3.5 w-3.5" />
-                  )}
-                  <span className="hidden 2xl:inline">{EDGE_STYLE_META[edgeStyle].label}</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Edge style: {EDGE_STYLE_META[edgeStyle].hint}</TooltipContent>
-            </Tooltip>
+            <div className="mx-0.5 h-4 w-px bg-border/60" />
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className={cn('h-7 w-7 rounded-lg', gridStyle !== 'none' && 'text-primary')}
-                  onClick={cycleGridStyle}
-                >
-                  <Grid className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Grid: {gridStyle} (click to cycle)</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={cn('h-7 w-7 rounded-lg', snapToGrid && 'text-primary bg-primary/10')}
-                  onClick={() => setSnapToGrid((v) => !v)}
-                >
-                  <Magnet className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{snapToGrid ? 'Snap to grid: ON' : 'Snap to grid: OFF'}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg" onClick={handleFitView} disabled={steps.length === 0}>
-                  <Maximize className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Fit to view (F)</TooltipContent>
-            </Tooltip>
-          </div>
-
-          {/* Frame + Triggers */}
-          <div className="flex items-center gap-0.5 rounded-xl border border-border/60 bg-card/90 p-1 shadow-sm backdrop-blur-md">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 rounded-lg px-2 text-xs"
+                  className="h-7 w-7 rounded-lg"
                   onClick={() => onAddFrame()}
                   disabled={!selectedSequenceId}
                 >
                   <Frame className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Frame</span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Add visual group frame</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={activeTriggerCount > 0 ? 'secondary' : 'ghost'}
-                  size="sm"
-                  className={cn(
-                    'h-7 gap-1 rounded-lg px-2 text-xs',
-                    activeTriggerCount > 0 && 'text-amber-500 font-semibold',
-                  )}
-                  onClick={onOpenTriggers}
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Triggers</span>
-                  {activeTriggerCount > 0 && (
-                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500/20 px-1 text-[10px] font-bold text-amber-500">
-                      {activeTriggerCount}
-                    </span>
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Event triggers (Webhook, File Watcher, Interval, Cron)</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={vaultCount > 0 ? 'secondary' : 'ghost'}
-                  size="sm"
-                  className={cn(
-                    'h-7 gap-1 rounded-lg px-2 text-xs',
-                    vaultCount > 0 && 'text-primary font-semibold',
-                  )}
-                  onClick={onOpenVault}
-                >
-                  <Key className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Vault</span>
-                  {vaultCount > 0 && (
-                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-[10px] font-bold text-primary">
-                      {vaultCount}
-                    </span>
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Environment variables &amp; encrypted secrets vault</TooltipContent>
             </Tooltip>
           </div>
 
@@ -1426,6 +1616,16 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Group selected in frame</TooltipContent>
               </Tooltip>
+              {onSaveSnippet && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg" onClick={() => onSaveSnippet(selectedIds)}>
+                      <Save className="h-3.5 w-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">Save selection as snippet</TooltipContent>
+                </Tooltip>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg" onClick={() => onDuplicateSteps(selectedIds)}>
@@ -1446,8 +1646,20 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
           )}
         </Panel>
 
-        {/* Top-Right Utility Bar: Validation + Search + PNG Export + Clear Run Badges */}
+        {/* Top-Right Utility Bar: Exit Focus + Validation + View/Canvas Tools */}
         <Panel position="top-right" className="flex items-center gap-1.5 !m-3">
+          {focusMode && onToggleFocusMode && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-8 gap-1 rounded-xl border border-primary/40 bg-card/95 px-2.5 text-xs font-medium text-primary shadow-sm backdrop-blur-md"
+              onClick={onToggleFocusMode}
+            >
+              <Focus className="h-3.5 w-3.5" />
+              Exit Focus (Esc)
+            </Button>
+          )}
           {/* Validation pill */}
           {steps.length > 0 && (
             <div className="relative">
@@ -1455,7 +1667,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
                 type="button"
                 onClick={() => setValidationOpen((o) => !o)}
                 className={cn(
-                  'flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium shadow-sm backdrop-blur-md transition-colors',
+                  'flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium shadow-sm backdrop-blur-md transition-colors',
                   errorIssueCount > 0
                     ? 'border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15'
                     : warnIssueCount > 0
@@ -1526,7 +1738,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
             </div>
           )}
 
-          {/* Quick tools: Search / Clear Run Badges / Export PNG */}
+          {/* Compact Canvas Quick Tools */}
           <div className="flex items-center gap-0.5 rounded-xl border border-border/60 bg-card/90 p-1 shadow-sm backdrop-blur-md">
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1542,6 +1754,151 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
               </TooltipTrigger>
               <TooltipContent side="bottom">Find node on canvas (Ctrl+F)</TooltipContent>
             </Tooltip>
+
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant={heatmapEnabled || compactMode || focusMode || canvasTheme !== 'default' ? 'secondary' : 'ghost'}
+                  size="icon"
+                  className={cn(
+                    'h-7 w-7 rounded-lg',
+                    (heatmapEnabled || compactMode || focusMode || canvasTheme !== 'default') && 'text-primary',
+                  )}
+                  title="View & Canvas Style"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64 space-y-3 p-3" align="end">
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Layout &amp; Grid
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span>Edge style</span>
+                    <button
+                      type="button"
+                      onClick={onCycleEdgeStyle}
+                      title={EDGE_STYLE_META[edgeStyle].hint}
+                      className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] font-medium hover:bg-accent"
+                    >
+                      {edgeStyle === 'curved' ? (
+                        <Spline className="h-3 w-3" />
+                      ) : edgeStyle === 'step' ? (
+                        <CornerDownRight className="h-3 w-3" />
+                      ) : (
+                        <MoveRight className="h-3 w-3" />
+                      )}
+                      {EDGE_STYLE_META[edgeStyle].label}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span>Grid pattern</span>
+                    <button
+                      type="button"
+                      onClick={cycleGridStyle}
+                      className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] font-medium capitalize hover:bg-accent"
+                    >
+                      <Grid className="h-3 w-3" />
+                      {gridStyle}
+                    </button>
+                  </div>
+                  <label className="flex items-center justify-between text-xs">
+                    <Label htmlFor="view-snap" className="flex items-center gap-1.5 text-xs font-normal">
+                      <Magnet className="h-3 w-3 text-muted-foreground" /> Snap to grid
+                    </Label>
+                    <Switch id="view-snap" checked={snapToGrid} onCheckedChange={setSnapToGrid} />
+                  </label>
+                </div>
+
+                <div className="space-y-1.5 border-t border-border/50 pt-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Overlays &amp; Mode
+                  </div>
+                  {onToggleHeatmap && (
+                    <div className="space-y-1">
+                      <label className="flex items-center justify-between text-xs">
+                        <Label htmlFor="view-heatmap" className="text-xs font-normal">Duration heatmap</Label>
+                        <Switch id="view-heatmap" checked={Boolean(heatmapEnabled)} onCheckedChange={() => onToggleHeatmap()} />
+                      </label>
+                      {heatmapEnabled && (
+                        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <span>Fast</span>
+                          <span className="h-1.5 flex-1 rounded-full bg-gradient-to-r from-emerald-500 via-amber-500 to-rose-500" />
+                          <span>Slow</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <label className="flex items-center justify-between text-xs">
+                    <Label htmlFor="view-compact" className="text-xs font-normal">Compact pill nodes</Label>
+                    <Switch id="view-compact" checked={compactMode} onCheckedChange={setCompactMode} />
+                  </label>
+                  {onToggleFocusMode && (
+                    <label className="flex items-center justify-between text-xs">
+                      <Label htmlFor="view-focus" className="text-xs font-normal">Focus mode (Esc)</Label>
+                      <Switch id="view-focus" checked={focusMode} onCheckedChange={() => onToggleFocusMode()} />
+                    </label>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 border-t border-border/50 pt-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Canvas Theme
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {CANVAS_THEMES.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setCanvasTheme(t.id)}
+                        className={cn(
+                          'rounded-md border px-2 py-1 text-left text-[11px] transition-colors',
+                          canvasTheme === t.id
+                            ? 'border-primary/50 bg-primary/15 font-semibold text-primary'
+                            : 'border-border/50 hover:bg-accent',
+                        )}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {effects && onChangeEffects && (
+                  <div className="space-y-1.5 border-t border-border/50 pt-2.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Effects &amp; Sounds
+                    </div>
+                    <label className="flex items-center justify-between text-xs">
+                      <Label htmlFor="eff-flow" className="text-xs font-normal">Animated data flow</Label>
+                      <Switch
+                        id="eff-flow"
+                        checked={effects.animatedFlow}
+                        onCheckedChange={(v) => onChangeEffects({ ...effects, animatedFlow: v })}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between text-xs">
+                      <Label htmlFor="eff-celebrate" className="text-xs font-normal">Success confetti</Label>
+                      <Switch
+                        id="eff-celebrate"
+                        checked={effects.celebrate}
+                        onCheckedChange={(v) => onChangeEffects({ ...effects, celebrate: v })}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between text-xs">
+                      <Label htmlFor="eff-sounds" className="text-xs font-normal">Sound cues</Label>
+                      <Switch
+                        id="eff-sounds"
+                        checked={effects.sounds}
+                        onCheckedChange={(v) => onChangeEffects({ ...effects, sounds: v })}
+                      />
+                    </label>
+                  </div>
+                )}
+              </PopoverContent>
+            </Popover>
+
             {hasTelemetry && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1590,7 +1947,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
 
         {/* Floating In-Canvas Search Bar */}
         {searchOpen && (
-          <Panel position="top-center" className="!mt-14">
+          <Panel position="top-center" className={cn('z-20', debugPaused || replayBanner ? '!mt-16' : '!mt-14')}>
             <div className="flex w-80 flex-col overflow-hidden rounded-xl border border-border/80 bg-popover/95 shadow-2xl backdrop-blur-md">
               <div className="flex items-center gap-2 px-3 py-1.5">
                 <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -1676,6 +2033,15 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
             </TooltipTrigger>
             <TooltipContent side="top">Zoom in</TooltipContent>
           </Tooltip>
+          <div className="mx-0.5 h-4 w-px bg-border/60" />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg" onClick={handleFitView} disabled={steps.length === 0}>
+                <Maximize className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Fit to view (F)</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -1706,6 +2072,7 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
             nodeColor={(n) => {
               if (n.type === 'workflowFrame') return 'hsl(var(--muted) / 0.35)'
               const tel = nodeTelemetry[n.id]
+              if (tel?.state === 'paused') return '#f59e0b'
               if (tel?.state === 'running' || tel?.state === 'success') return '#10b981'
               if (tel?.state === 'error') return '#ef4444'
               const step = steps.find((s) => s.id === n.id)
@@ -1714,52 +2081,142 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
           />
         )}
 
-        {/* Floating Run Control when Right Panel is Hidden */}
+        {/* Replay Banner */}
+        {replayBanner && !debugPaused && (
+          <Panel position="top-center" className="!mt-3 z-20">
+            <div className="flex items-center gap-2 rounded-full border border-primary/40 bg-card/95 py-1.5 pl-3 pr-2 shadow-xl backdrop-blur-md">
+              <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+              <span className="text-xs font-medium text-foreground">
+                Replaying run from {replayBanner.label}
+              </span>
+              <Button
+                size="sm"
+                variant="destructive"
+                className="h-6 rounded-full px-2.5 text-[11px]"
+                onClick={replayBanner.onStop}
+              >
+                Stop replay
+              </Button>
+            </div>
+          </Panel>
+        )}
+
+        {/* Floating Debugger Bar when Paused */}
+        {debugPaused && (
+          <Panel position="top-center" className="!mt-3 z-20">
+            <div className="flex items-center gap-2 rounded-full border border-amber-500/50 bg-card/95 py-1.5 pl-3 pr-2 shadow-xl backdrop-blur-md">
+              <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+              <span className="max-w-[200px] truncate text-xs font-medium text-amber-700 dark:text-amber-300">
+                Paused at {debugPaused.stepName}
+              </span>
+              <div className="h-4 w-px bg-border" />
+              <Button
+                size="sm"
+                className="h-7 gap-1 rounded-full px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                onClick={onDebugContinue}
+              >
+                <Play className="h-3 w-3 fill-current" /> Continue <kbd className="ml-0.5 text-[9px] opacity-80">F8</kbd>
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-7 gap-1 rounded-full px-2.5 text-xs"
+                onClick={onDebugStep}
+              >
+                <StepForward className="h-3 w-3" /> Step <kbd className="ml-0.5 text-[9px] opacity-80">F10</kbd>
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                className="h-7 gap-1 rounded-full px-2.5 text-xs"
+                onClick={onStop}
+              >
+                <Square className="h-3 w-3 fill-current" /> Stop
+              </Button>
+            </div>
+          </Panel>
+        )}
+
+        {/* Floating Run Control: n8n Execute CTA in Parallel mode, or Sequence Dock when Right Panel is Hidden */}
         <Panel position="bottom-center" className="!mb-3">
-          <AnimatePresence>
-            {!rightPanelOpen && (
+          <AnimatePresence mode="wait">
+            {studioSection === 'parallel' && selectedSequenceId ? (
               <motion.div
+                key="parallel-cta"
+                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 12, scale: 0.96 }}
+                transition={{ duration: 0.16 }}
+                className="flex items-center gap-2 rounded-full border border-border/70 bg-card/95 py-1.5 pl-1.5 pr-3.5 shadow-xl backdrop-blur-md"
+              >
+                {selectedSeqRunning ? (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    className="h-8 rounded-full px-4 font-semibold shadow-sm"
+                    onClick={onStopSelected ?? onStop}
+                  >
+                    <Square className="mr-1.5 h-3.5 w-3.5 fill-current" />
+                    Stop workflow
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="h-8 rounded-full bg-[#ff6d5a] px-4 font-semibold text-white shadow-sm hover:bg-[#f25844]"
+                    onClick={onExecuteSelected ?? onRun}
+                    disabled={steps.length === 0 || Boolean(replayBanner)}
+                  >
+                    <Play className="mr-1.5 h-3.5 w-3.5 fill-current" />
+                    Execute workflow
+                  </Button>
+                )}
+                {selectedSeqStatusLabel && (
+                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                    {selectedSeqStatusLabel}
+                  </span>
+                )}
+              </motion.div>
+            ) : studioSection === 'sequence' && !rightPanelOpen ? (
+              <motion.div
+                key="sequence-dock"
                 initial={{ opacity: 0, y: 14, scale: 0.94 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 14, scale: 0.94 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 28 }}
                 className="flex items-center gap-2 rounded-full border border-border/60 bg-card/95 py-1.5 pl-1.5 pr-4 shadow-xl backdrop-blur-md"
               >
-                {runMode === 'parallel' ? (
+                {!isRunning ? (
                   <>
                     <Button
                       size="sm"
                       className="h-8 rounded-full"
                       onClick={onRun}
-                      disabled={sequenceRunScope === 'selected' && checkedSequenceIds.size === 0}
+                      disabled={Boolean(replayBanner) || (sequenceRunScope === 'selected' && checkedSequenceIds.size === 0)}
                     >
                       <Play className="mr-1.5 h-3.5 w-3.5" />
                       {sequenceRunScope === 'current'
-                        ? 'Start'
+                        ? 'Start current'
                         : sequenceRunScope === 'selected'
                           ? `Start selected${checkedSequenceIds.size > 0 ? ` (${checkedSequenceIds.size})` : ''}`
-                          : 'Start All ∥'}
+                          : 'Start all'}
                     </Button>
-                    {runningSeqIds.size > 0 && (
-                      <Button size="sm" variant="destructive" className="h-8 rounded-full" onClick={onStop}>
-                        <Square className="mr-1.5 h-3.5 w-3.5" /> Stop All
-                      </Button>
+                    {onDebugRun && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="h-8 w-8 rounded-full"
+                            onClick={onDebugRun}
+                            disabled={Boolean(replayBanner) || (sequenceRunScope === 'selected' && checkedSequenceIds.size === 0)}
+                          >
+                            <Bug className="h-3.5 w-3.5" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">Debug run (step-by-step)</TooltipContent>
+                      </Tooltip>
                     )}
                   </>
-                ) : !isRunning ? (
-                  <Button
-                    size="sm"
-                    className="h-8 rounded-full"
-                    onClick={onRun}
-                    disabled={sequenceRunScope === 'selected' && checkedSequenceIds.size === 0}
-                  >
-                    <Play className="mr-1.5 h-3.5 w-3.5" />
-                    {sequenceRunScope === 'current'
-                      ? 'Start current'
-                      : sequenceRunScope === 'selected'
-                        ? `Start selected${checkedSequenceIds.size > 0 ? ` (${checkedSequenceIds.size})` : ''}`
-                        : 'Start all'}
-                  </Button>
                 ) : (
                   <Button size="sm" variant="destructive" className="h-8 rounded-full" onClick={onStop}>
                     <Square className="mr-1.5 h-3.5 w-3.5" /> Stop
@@ -1767,21 +2224,22 @@ function AutomationCanvasInner(props: AutomationCanvasProps) {
                 )}
                 <span className="text-[11px] text-muted-foreground">
                   {isRunning
-                    ? runMode === 'parallel'
-                      ? `${runningSeqIds.size} running`
-                      : runningSeqId
-                        ? `Running: ${sequenceNameById.get(runningSeqId) ?? ''}`
-                        : 'Running…'
-                    : runMode === 'parallel'
-                      ? 'Parallel ∞'
-                      : runMode === 'duration'
-                        ? `${runDurationSeconds || '300'}s`
-                        : loopCount === 'Inf'
-                          ? 'Loop ∞'
-                          : `×${loopCount === 'custom' ? customLoopCount || '1' : loopCount}`}
+                    ? runningSeqId
+                      ? `Running: ${sequenceNameById.get(runningSeqId) ?? ''}`
+                      : 'Running…'
+                    : runMode === 'duration'
+                      ? `${runDurationSeconds || '300'}s`
+                      : loopCount === 'Inf'
+                        ? 'Loop ∞'
+                        : `×${loopCount === 'custom' ? customLoopCount || '1' : loopCount}`}
                 </span>
+                {queuedCount > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                    Queued: {queuedCount}
+                  </span>
+                )}
               </motion.div>
-            )}
+            ) : null}
           </AnimatePresence>
         </Panel>
       </ReactFlow>

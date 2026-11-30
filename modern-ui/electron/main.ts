@@ -111,6 +111,23 @@ import {
   showDesktopNotification,
 } from './automation-power-handlers.js'
 import {
+  captureDesktopScreenshot,
+  exportReportPdf,
+  getDesktopRecordSource,
+  runArchiveOp,
+  runBrowserAutomation,
+  runDockerCommand,
+  runEmailFetch,
+  runEmailSend,
+  runGitCommand,
+  runKafkaOp,
+  runMqttOp,
+  runRedisOp,
+  runSpreadsheetOp,
+  runSystemInfo,
+  saveDesktopRecording,
+} from './automation-extra-handlers.js'
+import {
   sftpConnect,
   getActiveSftpSessionId,
   type SftpConnectAuth,
@@ -1586,6 +1603,21 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('automation-open-target', (_event, payload) => openSystemTarget(payload))
   ipcMain.handle('automation-desktop-notify', (_event, payload) => showDesktopNotification(payload))
+  ipcMain.handle('automation-system-info', (_event, payload) => runSystemInfo(payload))
+  ipcMain.handle('automation-git-cmd', (_event, payload) => runGitCommand(payload))
+  ipcMain.handle('automation-docker-cmd', (_event, payload) => runDockerCommand(payload))
+  ipcMain.handle('automation-screenshot', (_event, payload) => captureDesktopScreenshot(payload))
+  ipcMain.handle('automation-record-source', (_event, payload) => getDesktopRecordSource(payload))
+  ipcMain.handle('automation-record-save', (_event, payload) => saveDesktopRecording(payload))
+  ipcMain.handle('automation-browser-run', (_event, payload) => runBrowserAutomation(payload))
+  ipcMain.handle('automation-spreadsheet-op', (_event, payload) => runSpreadsheetOp(payload))
+  ipcMain.handle('automation-archive-op', (_event, payload) => runArchiveOp(payload))
+  ipcMain.handle('automation-export-report-pdf', (_event, payload) => exportReportPdf(payload))
+  ipcMain.handle('automation-email-send', (_event, payload) => runEmailSend(payload))
+  ipcMain.handle('automation-email-fetch', (_event, payload) => runEmailFetch(payload))
+  ipcMain.handle('automation-mqtt-op', (_event, payload) => runMqttOp(payload))
+  ipcMain.handle('automation-redis-op', (_event, payload) => runRedisOp(payload))
+  ipcMain.handle('automation-kafka-op', (_event, payload) => runKafkaOp(payload))
 
   // Admin Shell/Terminal IPC handlers (node-pty, multi-tab support)
   ipcMain.on('shell-start', (event, sessionId: string, cols: number = 80, rows: number = 24) => {

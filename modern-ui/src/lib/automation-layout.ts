@@ -20,7 +20,7 @@ export interface NodeOutputPort {
   strokeColor: string
 }
 
-export type NodeRunState = 'idle' | 'running' | 'success' | 'error' | 'skipped'
+export type NodeRunState = 'idle' | 'running' | 'paused' | 'success' | 'error' | 'skipped'
 
 export interface NodeRunTelemetry {
   state: NodeRunState

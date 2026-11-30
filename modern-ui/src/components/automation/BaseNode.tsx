@@ -11,20 +11,22 @@ export const BaseNode = forwardRef<
   HTMLDivElement,
   HTMLAttributes<HTMLDivElement> & {
     selected?: boolean
-    status?: 'idle' | 'running' | 'success' | 'error' | 'skipped'
+    status?: 'idle' | 'running' | 'paused' | 'success' | 'error' | 'skipped'
   }
 >(({ className, selected, status = 'idle', ...props }, ref) => (
   <div
     ref={ref}
     className={cn(
-      'relative rounded-xl border bg-popover text-popover-foreground shadow-elev-sm transition-[border-color,box-shadow] duration-150 focus:outline-none',
-      'border-border/90 hover:border-foreground/25 hover:shadow-elev-md',
+      'relative rounded-2xl border bg-popover/95 text-popover-foreground shadow-elev-sm transition-[border-color,box-shadow] duration-150 focus:outline-none',
+      'border-border/85 hover:border-foreground/30 hover:shadow-elev-md',
       selected && 'border-primary ring-2 ring-primary/25 shadow-elev-md',
       status === 'running' &&
-        'border-emerald-500 ring-2 ring-emerald-500/35 shadow-[0_0_24px_rgba(16,185,129,0.22)]',
+        'border-emerald-500 ring-2 ring-emerald-500/35 shadow-[0_0_24px_rgba(16,185,129,0.25)]',
+      status === 'paused' &&
+        'border-amber-500 ring-2 ring-amber-500/45 shadow-[0_0_24px_rgba(245,158,11,0.28)]',
       status === 'error' &&
         'border-destructive ring-2 ring-destructive/30',
-      status === 'success' && !selected && 'border-emerald-500/55',
+      status === 'success' && !selected && 'border-emerald-500/60',
       className,
     )}
     {...props}
@@ -37,7 +39,7 @@ export const BaseNodeHeader = forwardRef<HTMLElement, HTMLAttributes<HTMLElement
     <header
       ref={ref}
       className={cn(
-        'flex items-center justify-between gap-2 rounded-t-[11px] border-b border-border/60 bg-muted/35 px-3 py-2',
+        'flex items-center justify-between gap-2 rounded-t-[15px] border-b border-border/55 bg-muted/30 px-3 py-2',
         className,
       )}
       {...props}
@@ -73,7 +75,7 @@ export const BaseNodeFooter = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
     <div
       ref={ref}
       className={cn(
-        'flex items-center justify-between gap-2 rounded-b-[11px] border-t border-border/50 bg-muted/20 px-3 py-1.5 text-[10.5px] text-muted-foreground',
+        'flex items-center justify-between gap-2 rounded-b-[15px] border-t border-border/50 bg-muted/20 px-3 py-1.5 text-[10.5px] text-muted-foreground',
         className,
       )}
       {...props}

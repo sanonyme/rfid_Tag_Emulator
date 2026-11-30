@@ -282,6 +282,49 @@
   animation: dashdraw 0.55s linear infinite;
 }
 
+/* Automation Canvas Themes (#34) — work in both light and dark app themes */
+.zeus-canvas-theme-blueprint {
+  --xy-background-color: rgba(14, 72, 138, 0.14);
+}
+.dark .zeus-canvas-theme-blueprint {
+  --xy-background-color: rgba(10, 42, 86, 0.55);
+}
+.zeus-canvas-theme-blueprint .react-flow__background {
+  color: rgba(56, 189, 248, 0.25);
+}
+
+.zeus-canvas-theme-dots .react-flow__background {
+  color: hsl(var(--primary) / 0.28);
+}
+
+.zeus-canvas-theme-terminal {
+  --xy-background-color: rgba(16, 40, 22, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.dark .zeus-canvas-theme-terminal {
+  --xy-background-color: rgba(4, 18, 8, 0.78);
+}
+.zeus-canvas-theme-terminal .react-flow__node {
+  --tw-ring-color: rgba(34, 197, 94, 0.35);
+}
+.zeus-canvas-theme-terminal .react-flow__edge-path {
+  stroke: rgba(34, 197, 94, 0.65);
+}
+
+.zeus-canvas-theme-synthwave {
+  --xy-background-color: rgba(139, 92, 246, 0.1);
+}
+.dark .zeus-canvas-theme-synthwave {
+  --xy-background-color: rgba(30, 11, 54, 0.72);
+}
+.zeus-canvas-theme-synthwave .react-flow__edge-path {
+  filter: drop-shadow(0 0 4px rgba(236, 72, 153, 0.35));
+}
+
+.zeus-canvas-theme-minimal {
+  --xy-background-color: hsl(var(--background));
+}
+
 /* Crisp React Flow zoom rendering in Electron/Chromium:
    Avoid permanent will-change/3D backing layers that freeze raster scale during zoom,
    and allow zero-visual-impact paint invalidation when zoom settles. */

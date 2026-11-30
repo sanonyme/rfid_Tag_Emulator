@@ -801,6 +801,109 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('automation-open-target', payload),
   automationDesktopNotify: (payload: { title: string; body: string }) =>
     ipcRenderer.invoke('automation-desktop-notify', payload),
+  automationSystemInfo: (payload: {
+    metric: 'summary' | 'cpu' | 'memory' | 'disk' | 'processes' | 'network' | 'publicIp'
+    diskPath?: string
+  }) => ipcRenderer.invoke('automation-system-info', payload),
+  automationGitCmd: (payload: {
+    op: 'status' | 'pull' | 'push' | 'commit' | 'checkout' | 'log' | 'diff' | 'custom'
+    repoPath: string
+    branch?: string
+    message?: string
+    customArgs?: string
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-git-cmd', payload),
+  automationDockerCmd: (payload: {
+    op: 'ps' | 'logs' | 'start' | 'stop' | 'restart' | 'exec' | 'stats' | 'custom'
+    container?: string
+    command?: string
+    tail?: number
+    customArgs?: string
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-docker-cmd', payload),
+  automationScreenshot: (payload: { displayIndex?: number; outputPath?: string }) =>
+    ipcRenderer.invoke('automation-screenshot', payload),
+  automationRecordSource: (payload: { displayIndex?: number }) =>
+    ipcRenderer.invoke('automation-record-source', payload),
+  automationRecordSave: (payload: { outputPath?: string; base64: string }) =>
+    ipcRenderer.invoke('automation-record-save', payload),
+  automationBrowserRun: (payload: {
+    initialUrl?: string
+    script: string
+    headless?: boolean
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-browser-run', payload),
+  automationSpreadsheetOp: (payload: {
+    op: 'read' | 'write' | 'append'
+    filePath: string
+    sheetName?: string
+    dataJson?: string
+  }) => ipcRenderer.invoke('automation-spreadsheet-op', payload),
+  automationArchiveOp: (payload: { op: 'zip' | 'unzip' | 'list'; sourcePath: string; destPath?: string }) =>
+    ipcRenderer.invoke('automation-archive-op', payload),
+  automationExportReportPdf: (payload: { html: string; outputPath?: string }) =>
+    ipcRenderer.invoke('automation-export-report-pdf', payload),
+  automationEmailSend: (payload: {
+    host: string
+    port?: number
+    secure?: boolean
+    user?: string
+    pass?: string
+    from: string
+    to: string
+    subject: string
+    body: string
+    isHtml?: boolean
+    attachments?: string[]
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-email-send', payload),
+  automationEmailFetch: (payload: {
+    host: string
+    port?: number
+    secure?: boolean
+    user: string
+    pass: string
+    mailbox?: string
+    unseenOnly?: boolean
+    subjectFilter?: string
+    limit?: number
+    sinceUid?: number
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-email-fetch', payload),
+  automationMqttOp: (payload: {
+    op: 'publish' | 'subscribe_one' | 'request_reply'
+    url: string
+    username?: string
+    password?: string
+    topic: string
+    replyTopic?: string
+    message?: string
+    qos?: 0 | 1 | 2
+    retain?: boolean
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-mqtt-op', payload),
+  automationRedisOp: (payload: {
+    op: 'get' | 'set' | 'del' | 'incr' | 'lpush' | 'rpop' | 'publish' | 'custom'
+    url: string
+    key?: string
+    value?: string
+    ttlSec?: number
+    customCommand?: string
+    customArgs?: string
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-redis-op', payload),
+  automationKafkaOp: (payload: {
+    op: 'produce' | 'consume_batch'
+    brokers: string
+    clientId?: string
+    topic: string
+    key?: string
+    value?: string
+    groupId?: string
+    maxMessages?: number
+    fromBeginning?: boolean
+    timeoutMs?: number
+  }) => ipcRenderer.invoke('automation-kafka-op', payload),
 })
 
 

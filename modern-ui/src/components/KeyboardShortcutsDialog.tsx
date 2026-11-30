@@ -23,6 +23,13 @@ const SHORTCUTS = [
     { label: 'Command palette', keys: 'Ctrl+K' },
     { label: 'Interactive UI tour', keys: '?' },
   ]},
+  { group: 'Automation Studio', items: [
+    { label: 'Automation command palette', keys: 'Ctrl+Shift+P' },
+    { label: 'Quick-add node palette', keys: 'Tab' },
+    { label: 'Find node on canvas', keys: 'Ctrl+F' },
+    { label: 'Toggle left / right studio panels', keys: '[ / ]' },
+    { label: 'Debugger continue / breakpoint / step', keys: 'F8 / F9 / F10' },
+  ]},
   { group: 'Send', items: [
     { label: 'Send tags once (Fixed: anywhere; Handheld: from tag fields)', keys: 'Ctrl+Enter' },
     { label: 'Start / stop loop send', keys: 'Ctrl+Shift+Enter' },

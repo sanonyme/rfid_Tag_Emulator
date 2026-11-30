@@ -7,6 +7,8 @@
  * Persisted to localStorage so history survives tab switches and reloads.
  */
 
+import type { NodeIoRecord } from './automation-run-insights'
+
 export type ExecutionStatus = 'running' | 'success' | 'error' | 'stopped'
 
 export interface ExecutionRecord {
@@ -28,11 +30,26 @@ export interface ExecutionRecord {
   log: string[]
   /** True when the log had more lines than were kept. */
   logTruncated: boolean
+  /** Ordered execution path with truncated per-node I/O for replay & stats. */
+  path?: NodeIoRecord[]
 }
 
-export const MAX_EXECUTIONS = 25
+export const MAX_EXECUTIONS = 100
+export const MAX_FULL_EXECUTIONS = 25
 export const MAX_EXECUTION_LOG_LINES = 400
 const STORAGE_KEY = 'automation-executions'
+
+export function trimExecutionsForStorage(records: ExecutionRecord[]): ExecutionRecord[] {
+  return records.slice(0, MAX_EXECUTIONS).map((rec, idx) =>
+    idx < MAX_FULL_EXECUTIONS
+      ? rec
+      : {
+          ...rec,
+          log: [],
+          path: undefined,
+        },
+  )
+}
 
 export function loadExecutions(): ExecutionRecord[] {
   try {
@@ -52,7 +69,7 @@ export function loadExecutions(): ExecutionRecord[] {
 
 export function saveExecutions(records: ExecutionRecord[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(0, MAX_EXECUTIONS)))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimExecutionsForStorage(records)))
   } catch {
     // Storage full or unavailable — history is best-effort.
   }

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Key, Lock, Plus, Trash2, Eye, EyeOff, Copy, ShieldCheck } from 'lucide-react'
+import { Key, Lock, Plus, Trash2, Eye, EyeOff, Copy, ShieldCheck, Layers, Check } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -13,7 +13,16 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select'
 import type { VaultEntry } from '@/lib/automation-vault'
+import { ENV_PROFILE_COLORS, type EnvProfile, type EnvProfileColor } from '@/lib/automation-env-profiles'
+import { cn } from '@/lib/utils'
 
 interface AutomationVaultDialogProps {
   open: boolean
@@ -22,6 +31,9 @@ interface AutomationVaultDialogProps {
   secrets: VaultEntry[]
   onSaveEnvVars: (entries: VaultEntry[]) => void
   onSaveSecrets: (entries: VaultEntry[]) => Promise<void> | void
+  profiles?: EnvProfile[]
+  activeProfileId?: string | null
+  onSaveProfiles?: (profiles: EnvProfile[], activeId: string | null) => void
 }
 
 export function AutomationVaultDialog({
@@ -31,19 +43,28 @@ export function AutomationVaultDialog({
   secrets,
   onSaveEnvVars,
   onSaveSecrets,
+  profiles = [],
+  activeProfileId = null,
+  onSaveProfiles,
 }: AutomationVaultDialogProps) {
-  const [tab, setTab] = useState<'env' | 'secrets'>('env')
+  const [tab, setTab] = useState<'env' | 'secrets' | 'profiles'>('env')
   const [draftEnv, setDraftEnv] = useState<VaultEntry[]>(envVars)
   const [draftSecrets, setDraftSecrets] = useState<VaultEntry[]>(secrets)
+  const [draftProfiles, setDraftProfiles] = useState<EnvProfile[]>(profiles)
+  const [draftActiveProfileId, setDraftActiveProfileId] = useState<string | null>(activeProfileId)
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(activeProfileId ?? profiles[0]?.id ?? null)
   const [revealedKeys, setRevealedKeys] = useState<Set<number>>(new Set())
 
   useEffect(() => {
     if (open) {
       setDraftEnv(envVars)
       setDraftSecrets(secrets)
+      setDraftProfiles(profiles.map((p) => ({ ...p, vars: p.vars.map((v) => ({ ...v })) })))
+      setDraftActiveProfileId(activeProfileId)
+      setSelectedProfileId(activeProfileId ?? profiles[0]?.id ?? null)
       setRevealedKeys(new Set())
     }
-  }, [open, envVars, secrets])
+  }, [open, envVars, secrets, profiles, activeProfileId])
 
   const handleSaveAll = async () => {
     const cleanEnv = draftEnv
@@ -61,6 +82,18 @@ export function AutomationVaultDialog({
 
     onSaveEnvVars(cleanEnv)
     await onSaveSecrets(cleanSecrets)
+    if (onSaveProfiles) {
+      const cleanProfiles = draftProfiles.map((p) => ({
+        ...p,
+        name: p.name.trim() || 'Profile',
+        vars: p.vars.map((e) => ({ key: e.key.trim(), value: e.value })).filter((e) => e.key.length > 0),
+      }))
+      const validActive =
+        draftActiveProfileId && cleanProfiles.some((p) => p.id === draftActiveProfileId)
+          ? draftActiveProfileId
+          : null
+      onSaveProfiles(cleanProfiles, validActive)
+    }
     toast.success(`Saved ${cleanEnv.length} env var(s) and ${cleanSecrets.length} secret(s)`)
     onOpenChange(false)
   }
@@ -76,7 +109,7 @@ export function AutomationVaultDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden bg-background">
-        <DialogHeader className="p-4 border-b border-border/50 shrink-0">
+        <DialogHeader className="p-4 pr-12 border-b border-border/50 shrink-0">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Key className="h-4 w-4 text-primary" />
             Environment Variables &amp; Secrets Vault
@@ -88,7 +121,7 @@ export function AutomationVaultDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={(v) => setTab(v as 'env' | 'secrets')} className="flex flex-1 min-h-0 flex-col">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as 'env' | 'secrets' | 'profiles')} className="flex flex-1 min-h-0 flex-col">
           <div className="border-b border-border/40 bg-muted/20 px-4 pt-2 shrink-0">
             <TabsList className="h-8">
               <TabsTrigger value="env" className="text-xs gap-1.5">
@@ -98,6 +131,12 @@ export function AutomationVaultDialog({
                 <Lock className="h-3 w-3" />
                 Secrets ({draftSecrets.length})
               </TabsTrigger>
+              {onSaveProfiles && (
+                <TabsTrigger value="profiles" className="text-xs gap-1.5">
+                  <Layers className="h-3 w-3" />
+                  Profiles ({draftProfiles.length})
+                </TabsTrigger>
+              )}
             </TabsList>
           </div>
 
@@ -242,6 +281,206 @@ export function AutomationVaultDialog({
               <Plus className="h-3.5 w-3.5" /> Add Encrypted Secret
             </Button>
           </TabsContent>
+
+          {onSaveProfiles && (() => {
+            const currentProfile = draftProfiles.find((p) => p.id === selectedProfileId) ?? draftProfiles[0] ?? null
+            return (
+              <TabsContent value="profiles" className="flex-1 min-h-[260px] max-h-[50vh] overflow-y-auto p-4 space-y-3 mt-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={draftActiveProfileId === null ? 'secondary' : 'outline'}
+                    className="h-7 text-xs"
+                    onClick={() => setDraftActiveProfileId(null)}
+                  >
+                    Default (Base only)
+                  </Button>
+                  {draftProfiles.map((p) => {
+                    const colorMeta = ENV_PROFILE_COLORS.find((c) => c.value === p.color)
+                    const isSelected = currentProfile?.id === p.id
+                    const isActive = draftActiveProfileId === p.id
+                    return (
+                      <Button
+                        key={p.id}
+                        type="button"
+                        size="sm"
+                        variant={isSelected ? 'secondary' : 'outline'}
+                        className={cn('h-7 gap-1.5 text-xs', isActive && 'ring-1 ring-primary')}
+                        onClick={() => setSelectedProfileId(p.id)}
+                      >
+                        <span className={cn('h-2 w-2 rounded-full', colorMeta?.dotClass ?? 'bg-blue-500')} />
+                        {p.name}
+                        {isActive && <Check className="h-3 w-3 text-primary" />}
+                      </Button>
+                    )
+                  })}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 text-xs"
+                    onClick={() => {
+                      const next: EnvProfile = {
+                        id: crypto.randomUUID(),
+                        name: draftProfiles.length === 0 ? 'Dev' : draftProfiles.length === 1 ? 'Staging' : 'Prod',
+                        color: draftProfiles.length === 0 ? 'emerald' : draftProfiles.length === 1 ? 'amber' : 'rose',
+                        vars: [],
+                      }
+                      setDraftProfiles((prev) => [...prev, next])
+                      setSelectedProfileId(next.id)
+                    }}
+                  >
+                    <Plus className="h-3 w-3" /> New Profile
+                  </Button>
+                </div>
+
+                {!currentProfile ? (
+                  <div className="py-8 text-center text-xs text-muted-foreground">
+                    Create Dev, Staging, or Prod profiles to override <code className="font-mono">{'{{env.*}}'}</code> variables with one click.
+                  </div>
+                ) : (
+                  <div className="space-y-3 rounded-lg border border-border/50 bg-muted/15 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        value={currentProfile.name}
+                        onChange={(e) =>
+                          setDraftProfiles((prev) =>
+                            prev.map((p) => (p.id === currentProfile.id ? { ...p, name: e.target.value } : p)),
+                          )
+                        }
+                        placeholder="Profile name (e.g. Prod)"
+                        className="h-8 w-44 text-xs font-medium"
+                      />
+                      <Select
+                        value={currentProfile.color}
+                        onValueChange={(v) =>
+                          setDraftProfiles((prev) =>
+                            prev.map((p) => (p.id === currentProfile.id ? { ...p, color: v as EnvProfileColor } : p)),
+                          )
+                        }
+                      >
+                        <SelectTrigger className="h-8 w-28 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {ENV_PROFILE_COLORS.map((c) => (
+                            <SelectItem key={c.value} value={c.value} className="text-xs">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className={cn('h-2 w-2 rounded-full', c.dotClass)} />
+                                {c.label}
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={draftActiveProfileId === currentProfile.id ? 'default' : 'outline'}
+                        className="h-8 text-xs"
+                        onClick={() =>
+                          setDraftActiveProfileId(
+                            draftActiveProfileId === currentProfile.id ? null : currentProfile.id,
+                          )
+                        }
+                      >
+                        {draftActiveProfileId === currentProfile.id ? 'Active' : 'Set Active'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="ml-auto h-8 w-8 text-destructive"
+                        title="Delete profile"
+                        onClick={() => {
+                          const next = draftProfiles.filter((p) => p.id !== currentProfile.id)
+                          setDraftProfiles(next)
+                          if (draftActiveProfileId === currentProfile.id) setDraftActiveProfileId(null)
+                          setSelectedProfileId(next[0]?.id ?? null)
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {currentProfile.vars.map((entry, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <Input
+                            value={entry.key}
+                            onChange={(e) =>
+                              setDraftProfiles((prev) =>
+                                prev.map((p) =>
+                                  p.id === currentProfile.id
+                                    ? {
+                                        ...p,
+                                        vars: p.vars.map((x, i) => (i === idx ? { ...x, key: e.target.value } : x)),
+                                      }
+                                    : p,
+                                ),
+                              )
+                            }
+                            placeholder="API_BASE_URL"
+                            className="h-8 w-44 font-mono text-xs"
+                          />
+                          <Input
+                            value={entry.value}
+                            onChange={(e) =>
+                              setDraftProfiles((prev) =>
+                                prev.map((p) =>
+                                  p.id === currentProfile.id
+                                    ? {
+                                        ...p,
+                                        vars: p.vars.map((x, i) => (i === idx ? { ...x, value: e.target.value } : x)),
+                                      }
+                                    : p,
+                                ),
+                              )
+                            }
+                            placeholder="Override value"
+                            className="h-8 flex-1 font-mono text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-destructive"
+                            onClick={() =>
+                              setDraftProfiles((prev) =>
+                                prev.map((p) =>
+                                  p.id === currentProfile.id
+                                    ? { ...p, vars: p.vars.filter((_, i) => i !== idx) }
+                                    : p,
+                                ),
+                              )
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1 text-xs"
+                        onClick={() =>
+                          setDraftProfiles((prev) =>
+                            prev.map((p) =>
+                              p.id === currentProfile.id ? { ...p, vars: [...p.vars, { key: '', value: '' }] } : p,
+                            ),
+                          )
+                        }
+                      >
+                        <Plus className="h-3 w-3" /> Add Override
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </TabsContent>
+            )
+          })()}
         </Tabs>
 
         <DialogFooter className="p-3 border-t border-border/50 bg-muted/10 flex items-center justify-between shrink-0">

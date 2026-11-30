@@ -1110,6 +1110,50 @@ export const DEMO_WORKFLOW = {
         { "id": "pe9", "from": "p-webhook", "to": "p-clip", "sourceHandle": "out" },
         { "id": "pe10", "from": "p-clip", "to": "p-open", "sourceHandle": "out" }
       ]
+    },
+    {
+      "id": "extra-showcase",
+      "name": "Extended Automation Showcase",
+      "order": 3,
+      "steps": [
+        { "id": "x-kv", "type": "KV_STORE", "name": "KV Counter", "position": { "x": 80, "y": 140 }, "params": { "kvOp": "incr", "kvNamespace": "demo", "kvKey": "runs", "kvValue": "1", "kvSaveAs": "runCount" } },
+        { "id": "x-rl", "type": "RATE_LIMIT", "name": "Throttle Alerts", "position": { "x": 360, "y": 140 }, "params": { "rlMode": "rateLimit", "rlKey": "demoAlert", "rlMaxHits": 5, "rlWindowSec": 60, "rlOnExceed": "setVar", "rlSaveAs": "limited" } },
+        { "id": "x-sys", "type": "SYSTEM_INFO", "name": "System Health", "position": { "x": 640, "y": 140 }, "params": { "sysInfoMetric": "summary", "sysInfoSaveAs": "sysInfo" } },
+        { "id": "x-git", "type": "GIT", "name": "Git Status", "position": { "x": 920, "y": 140 }, "params": { "gitOp": "status", "gitRepoPath": ".", "gitSaveAs": "gitOut" } },
+        { "id": "x-docker", "type": "DOCKER", "name": "List Containers", "position": { "x": 1200, "y": 140 }, "params": { "dockerOp": "ps", "dockerSaveAs": "containers" } },
+        { "id": "x-ai", "type": "AI_PROMPT", "name": "AI Summary", "position": { "x": 1480, "y": 140 }, "params": { "aiProvider": "gemini", "aiModel": "gemini-3.8-flash", "aiApiKey": "{{secret.GEMINI_API_KEY}}", "aiPrompt": "Summarize run {{runCount}}", "aiSaveAs": "aiSummary" } },
+        { "id": "x-cmp", "type": "COMPARE", "name": "Diff Snapshot", "position": { "x": 80, "y": 320 }, "params": { "compareMode": "text", "compareLeft": "before", "compareRight": "after", "compareSaveAs": "diffOut" } },
+        { "id": "x-sheet", "type": "SPREADSHEET", "name": "Export Excel", "position": { "x": 360, "y": 320 }, "params": { "sheetBackend": "excel", "excelOp": "write", "sheetPath": "report.xlsx", "sheetName": "Runs", "sheetDataJson": "[{\"run\":\"{{runCount}}\"}]", "sheetSaveAs": "sheetRes" } },
+        { "id": "x-report", "type": "REPORT", "name": "Generate HTML Report", "position": { "x": 640, "y": 320 }, "params": { "reportTitle": "Automation Report", "reportSections": "{{aiSummary}}", "reportFormat": "html", "reportOutputPath": "report.html", "reportSavePathAs": "reportPath" } },
+        { "id": "x-zip", "type": "ARCHIVE", "name": "Zip Artifacts", "position": { "x": 920, "y": 320 }, "params": { "archiveOp": "zip", "archiveSourcePath": "report.html", "archiveDestPath": "report.zip", "archiveSaveAs": "zipRes" } },
+        { "id": "x-shot", "type": "SCREENSHOT", "name": "Capture Screen", "position": { "x": 1200, "y": 320 }, "params": { "screenshotMode": "screenshot", "screenshotDisplayIndex": 0, "screenshotSaveAs": "shotPath" } },
+        { "id": "x-browser", "type": "BROWSER", "name": "Headless Check", "position": { "x": 1480, "y": 320 }, "params": { "browserUrl": "https://example.com", "browserScript": "extract h1 -> heading", "browserHeadless": true, "browserSaveAs": "web" } },
+        { "id": "x-mqtt", "type": "MQTT", "name": "MQTT Publish", "position": { "x": 80, "y": 500 }, "params": { "mqttOp": "publish", "mqttUrl": "mqtt://localhost:1883", "mqttTopic": "zeus/runs", "mqttPayload": "{{runCount}}" } },
+        { "id": "x-redis", "type": "REDIS", "name": "Redis Counter", "position": { "x": 360, "y": 500 }, "params": { "redisOp": "incr", "redisUrl": "redis://127.0.0.1:6379", "redisKey": "zeus:runs", "redisSaveAs": "redisVal" } },
+        { "id": "x-kafka", "type": "KAFKA", "name": "Kafka Produce", "position": { "x": 640, "y": 500 }, "params": { "kafkaOp": "produce", "kafkaBrokers": "localhost:9092", "kafkaTopic": "zeus-events", "kafkaValue": "{{aiSummary}}", "kafkaSaveAs": "kafkaRes" } },
+        { "id": "x-email", "type": "EMAIL", "name": "Send Report Email", "position": { "x": 920, "y": 500 }, "params": { "emailMode": "smtp_send", "emailHost": "smtp.gmail.com", "emailPort": 587, "emailTo": "ops@example.com", "emailSubject": "Run #{{runCount}}", "emailBody": "{{aiSummary}}" } },
+        { "id": "x-speak", "type": "SPEAK", "name": "Announce Result", "position": { "x": 1200, "y": 500 }, "params": { "speakText": "Workflow run {{runCount}} finished", "speakWait": false } },
+        { "id": "x-wait", "type": "WAIT_EVENT", "name": "Manual Gate", "position": { "x": 1480, "y": 500 }, "params": { "waitEventMode": "manual", "waitManualMessage": "Click Resume to finish showcase", "waitTimeoutMs": 30000, "waitSavePrefix": "gate" } }
+      ],
+      "edges": [
+        { "id": "xe1", "from": "x-kv", "to": "x-rl", "sourceHandle": "out" },
+        { "id": "xe2", "from": "x-rl", "to": "x-sys", "sourceHandle": "out" },
+        { "id": "xe3", "from": "x-sys", "to": "x-git", "sourceHandle": "out" },
+        { "id": "xe4", "from": "x-git", "to": "x-docker", "sourceHandle": "out" },
+        { "id": "xe5", "from": "x-docker", "to": "x-ai", "sourceHandle": "out" },
+        { "id": "xe6", "from": "x-ai", "to": "x-cmp", "sourceHandle": "out" },
+        { "id": "xe7", "from": "x-cmp", "to": "x-sheet", "sourceHandle": "out" },
+        { "id": "xe8", "from": "x-sheet", "to": "x-report", "sourceHandle": "out" },
+        { "id": "xe9", "from": "x-report", "to": "x-zip", "sourceHandle": "out" },
+        { "id": "xe10", "from": "x-zip", "to": "x-shot", "sourceHandle": "out" },
+        { "id": "xe11", "from": "x-shot", "to": "x-browser", "sourceHandle": "out" },
+        { "id": "xe12", "from": "x-browser", "to": "x-mqtt", "sourceHandle": "out" },
+        { "id": "xe13", "from": "x-mqtt", "to": "x-redis", "sourceHandle": "out" },
+        { "id": "xe14", "from": "x-redis", "to": "x-kafka", "sourceHandle": "out" },
+        { "id": "xe15", "from": "x-kafka", "to": "x-email", "sourceHandle": "out" },
+        { "id": "xe16", "from": "x-email", "to": "x-speak", "sourceHandle": "out" },
+        { "id": "xe17", "from": "x-speak", "to": "x-wait", "sourceHandle": "out" }
+      ]
     }
   ]
 } as const

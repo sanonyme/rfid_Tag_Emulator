@@ -39,6 +39,20 @@ import {
   ExternalLink,
   MessageSquare,
   Share2,
+  Bot,
+  KeyRound,
+  Hourglass,
+  Volume2,
+  GitCompare,
+  FileText as ReportIcon,
+  Pause,
+  Cpu,
+  Container,
+  Camera,
+  FileSpreadsheet,
+  Archive,
+  Mail,
+  Layers,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -477,6 +491,186 @@ export const NODE_VISUAL_STYLES: Record<ActionType, NodeVisualStyle> = {
     hex: '#fbbf24',
     category: 'utility',
   },
+  KV_STORE: {
+    Icon: KeyRound,
+    badge: 'KV',
+    accentBar: 'from-amber-500 to-orange-500',
+    iconBg: 'bg-amber-500/15 ring-amber-500/30',
+    iconText: 'text-amber-500 dark:text-amber-400',
+    borderTint: 'border-amber-500/30 hover:border-amber-500/60',
+    hex: '#f59e0b',
+    category: 'data',
+  },
+  RATE_LIMIT: {
+    Icon: Hourglass,
+    badge: 'LIMIT',
+    accentBar: 'from-orange-500 to-rose-500',
+    iconBg: 'bg-orange-500/15 ring-orange-500/30',
+    iconText: 'text-orange-500 dark:text-orange-400',
+    borderTint: 'border-orange-500/30 hover:border-orange-500/60',
+    hex: '#f97316',
+    category: 'flow',
+  },
+  WAIT_EVENT: {
+    Icon: Pause,
+    badge: 'WAIT',
+    accentBar: 'from-yellow-500 to-amber-500',
+    iconBg: 'bg-yellow-500/15 ring-yellow-500/30',
+    iconText: 'text-yellow-600 dark:text-yellow-400',
+    borderTint: 'border-yellow-500/30 hover:border-yellow-500/60',
+    hex: '#eab308',
+    category: 'flow',
+  },
+  SPEAK: {
+    Icon: Volume2,
+    badge: 'TTS',
+    accentBar: 'from-sky-500 to-cyan-500',
+    iconBg: 'bg-sky-500/15 ring-sky-500/30',
+    iconText: 'text-sky-500 dark:text-sky-400',
+    borderTint: 'border-sky-500/30 hover:border-sky-500/60',
+    hex: '#0ea5e9',
+    category: 'utility',
+  },
+  COMPARE: {
+    Icon: GitCompare,
+    badge: 'DIFF',
+    accentBar: 'from-teal-500 to-emerald-500',
+    iconBg: 'bg-teal-500/15 ring-teal-500/30',
+    iconText: 'text-teal-500 dark:text-teal-400',
+    borderTint: 'border-teal-500/30 hover:border-teal-500/60',
+    hex: '#14b8a6',
+    category: 'data',
+  },
+  AI_PROMPT: {
+    Icon: Bot,
+    badge: 'AI',
+    accentBar: 'from-violet-500 to-fuchsia-500',
+    iconBg: 'bg-violet-500/15 ring-violet-500/30',
+    iconText: 'text-violet-500 dark:text-violet-400',
+    borderTint: 'border-violet-500/30 hover:border-violet-500/60',
+    hex: '#8b5cf6',
+    category: 'integrations',
+  },
+  REPORT: {
+    Icon: ReportIcon,
+    badge: 'REPORT',
+    accentBar: 'from-indigo-500 to-blue-500',
+    iconBg: 'bg-indigo-500/15 ring-indigo-500/30',
+    iconText: 'text-indigo-500 dark:text-indigo-400',
+    borderTint: 'border-indigo-500/30 hover:border-indigo-500/60',
+    hex: '#6366f1',
+    category: 'data',
+  },
+  SYSTEM_INFO: {
+    Icon: Cpu,
+    badge: 'SYSINFO',
+    accentBar: 'from-cyan-500 to-blue-500',
+    iconBg: 'bg-cyan-500/15 ring-cyan-500/30',
+    iconText: 'text-cyan-500 dark:text-cyan-400',
+    borderTint: 'border-cyan-500/30 hover:border-cyan-500/60',
+    hex: '#06b6d4',
+    category: 'system',
+  },
+  GIT: {
+    Icon: GitBranch,
+    badge: 'GIT',
+    accentBar: 'from-orange-500 to-red-500',
+    iconBg: 'bg-orange-500/15 ring-orange-500/30',
+    iconText: 'text-orange-500 dark:text-orange-400',
+    borderTint: 'border-orange-500/30 hover:border-orange-500/60',
+    hex: '#f97316',
+    category: 'system',
+  },
+  DOCKER: {
+    Icon: Container,
+    badge: 'DOCKER',
+    accentBar: 'from-sky-500 to-blue-600',
+    iconBg: 'bg-sky-500/15 ring-sky-500/30',
+    iconText: 'text-sky-500 dark:text-sky-400',
+    borderTint: 'border-sky-500/30 hover:border-sky-500/60',
+    hex: '#0284c7',
+    category: 'system',
+  },
+  SCREENSHOT: {
+    Icon: Camera,
+    badge: 'SCREEN',
+    accentBar: 'from-rose-500 to-pink-500',
+    iconBg: 'bg-rose-500/15 ring-rose-500/30',
+    iconText: 'text-rose-500 dark:text-rose-400',
+    borderTint: 'border-rose-500/30 hover:border-rose-500/60',
+    hex: '#f43f5e',
+    category: 'utility',
+  },
+  BROWSER: {
+    Icon: Globe,
+    badge: 'BROWSER',
+    accentBar: 'from-blue-500 to-indigo-500',
+    iconBg: 'bg-blue-500/15 ring-blue-500/30',
+    iconText: 'text-blue-500 dark:text-blue-400',
+    borderTint: 'border-blue-500/30 hover:border-blue-500/60',
+    hex: '#3b82f6',
+    category: 'utility',
+  },
+  SPREADSHEET: {
+    Icon: FileSpreadsheet,
+    badge: 'SHEET',
+    accentBar: 'from-emerald-500 to-green-600',
+    iconBg: 'bg-emerald-500/15 ring-emerald-500/30',
+    iconText: 'text-emerald-600 dark:text-emerald-400',
+    borderTint: 'border-emerald-500/30 hover:border-emerald-500/60',
+    hex: '#10b981',
+    category: 'data',
+  },
+  ARCHIVE: {
+    Icon: Archive,
+    badge: 'ZIP',
+    accentBar: 'from-amber-500 to-yellow-500',
+    iconBg: 'bg-amber-500/15 ring-amber-500/30',
+    iconText: 'text-amber-600 dark:text-amber-400',
+    borderTint: 'border-amber-500/30 hover:border-amber-500/60',
+    hex: '#d97706',
+    category: 'data',
+  },
+  EMAIL: {
+    Icon: Mail,
+    badge: 'EMAIL',
+    accentBar: 'from-rose-500 to-orange-500',
+    iconBg: 'bg-rose-500/15 ring-rose-500/30',
+    iconText: 'text-rose-500 dark:text-rose-400',
+    borderTint: 'border-rose-500/30 hover:border-rose-500/60',
+    hex: '#e11d48',
+    category: 'integrations',
+  },
+  MQTT: {
+    Icon: Radio,
+    badge: 'MQTT',
+    accentBar: 'from-purple-500 to-indigo-500',
+    iconBg: 'bg-purple-500/15 ring-purple-500/30',
+    iconText: 'text-purple-500 dark:text-purple-400',
+    borderTint: 'border-purple-500/30 hover:border-purple-500/60',
+    hex: '#9333ea',
+    category: 'integrations',
+  },
+  REDIS: {
+    Icon: Database,
+    badge: 'REDIS',
+    accentBar: 'from-red-500 to-rose-600',
+    iconBg: 'bg-red-500/15 ring-red-500/30',
+    iconText: 'text-red-500 dark:text-red-400',
+    borderTint: 'border-red-500/30 hover:border-red-500/60',
+    hex: '#dc2626',
+    category: 'integrations',
+  },
+  KAFKA: {
+    Icon: Layers,
+    badge: 'KAFKA',
+    accentBar: 'from-slate-600 to-zinc-800',
+    iconBg: 'bg-slate-500/15 ring-slate-500/30',
+    iconText: 'text-slate-600 dark:text-slate-300',
+    borderTint: 'border-slate-500/30 hover:border-slate-500/60',
+    hex: '#475569',
+    category: 'integrations',
+  },
 }
 
 export interface NodeSummary {
@@ -850,6 +1044,131 @@ export function getStepSummary(step: AutomationStep, sequenceNameById?: Map<stri
         outputVar: p.fileSaveAs || p.fileSaveListAs || undefined,
       }
     }
+    case 'KV_STORE':
+      return {
+        chip: (p.kvOp || 'get').toUpperCase(),
+        chipTone: 'amber',
+        text: `${p.kvNamespace || 'default'}:${p.kvKey || '*'}`,
+        outputVar: p.kvSaveAs || 'kvValue',
+      }
+    case 'RATE_LIMIT':
+      return {
+        chip: (p.rlMode || 'rateLimit').toUpperCase(),
+        chipTone: 'amber',
+        text: `${p.rlKey || 'default'} (${p.rlMaxHits ?? 1}/${p.rlWindowSec ?? 600}s)`,
+        outputVar: p.rlSaveAs || undefined,
+      }
+    case 'WAIT_EVENT':
+      return {
+        chip: (p.waitEventMode || 'manual').toUpperCase(),
+        chipTone: 'blue',
+        text: p.waitEventMode === 'webhook' ? p.waitWebhookPath || '/wait/resume' : p.waitEventMode === 'file' ? p.waitFileDir || 'Watch folder' : p.waitManualMessage || 'Manual resume',
+        outputVar: p.waitSavePrefix || 'event',
+      }
+    case 'SPEAK':
+      return {
+        chip: 'TTS',
+        chipTone: 'violet',
+        text: p.speakText?.trim() || 'Speak text',
+      }
+    case 'COMPARE':
+      return {
+        chip: (p.compareMode || 'text').toUpperCase(),
+        chipTone: 'emerald',
+        text: `${(p.compareLeft || '').slice(0, 14)} vs ${(p.compareRight || '').slice(0, 14)}`,
+        outputVar: p.compareSaveAs || 'diffResult',
+      }
+    case 'AI_PROMPT':
+      return {
+        chip: (p.aiProvider || 'gemini').toUpperCase(),
+        chipTone: 'violet',
+        text: p.aiModel || p.aiPrompt?.slice(0, 36) || 'Configure AI prompt',
+        outputVar: p.aiSaveAs || 'aiResponse',
+      }
+    case 'REPORT':
+      return {
+        chip: (p.reportFormat || 'html').toUpperCase(),
+        chipTone: 'emerald',
+        text: p.reportTitle || 'Automation Report',
+        outputVar: p.reportSavePathAs || 'reportPath',
+      }
+    case 'SYSTEM_INFO':
+      return {
+        chip: (p.sysInfoMetric || 'summary').toUpperCase(),
+        chipTone: 'blue',
+        text: p.sysInfoDiskPath || `Collect ${p.sysInfoMetric || 'summary'} metrics`,
+        outputVar: p.sysInfoSaveAs || 'sysInfo',
+      }
+    case 'GIT':
+      return {
+        chip: (p.gitOp || 'status').toUpperCase(),
+        chipTone: 'amber',
+        text: p.gitRepoPath?.trim() || 'Configure repo path',
+        outputVar: p.gitSaveAs || 'gitOutput',
+      }
+    case 'DOCKER':
+      return {
+        chip: (p.dockerOp || 'ps').toUpperCase(),
+        chipTone: 'blue',
+        text: p.dockerContainer?.trim() || (p.dockerOp === 'ps' ? 'All containers' : 'Configure container'),
+        outputVar: p.dockerSaveAs || 'dockerOutput',
+      }
+    case 'SCREENSHOT':
+      return {
+        chip: (p.screenshotMode || 'screenshot').toUpperCase(),
+        chipTone: 'rose',
+        text: p.screenshotOutputPath?.trim() || `Display #${p.screenshotDisplayIndex ?? 0}`,
+        outputVar: p.screenshotSaveAs || 'screenshotPath',
+      }
+    case 'BROWSER':
+      return {
+        chip: p.browserHeadless === false ? 'VISIBLE' : 'HEADLESS',
+        chipTone: 'blue',
+        text: p.browserUrl?.trim() || 'Scripted browser actions',
+        outputVar: p.browserSaveAs || 'browser',
+      }
+    case 'SPREADSHEET':
+      return {
+        chip: p.sheetBackend === 'gsheets' ? 'GSHEETS' : 'EXCEL',
+        chipTone: 'emerald',
+        text: p.sheetBackend === 'gsheets' ? (p.gsheetsRange || 'Google Sheet') : (p.sheetPath?.trim() || 'Configure .xlsx'),
+        outputVar: p.sheetSaveAs || 'sheetData',
+      }
+    case 'ARCHIVE':
+      return {
+        chip: (p.archiveOp || 'zip').toUpperCase(),
+        chipTone: 'amber',
+        text: p.archiveSourcePath?.trim() || 'Configure archive path',
+        outputVar: p.archiveSaveAs || 'archiveResult',
+      }
+    case 'EMAIL':
+      return {
+        chip: p.emailMode === 'imap_fetch' ? 'IMAP' : 'SMTP',
+        chipTone: 'rose',
+        text: p.emailMode === 'imap_fetch' ? (p.emailHost || 'Fetch inbox') : (p.emailTo || p.emailSubject || 'Send email'),
+        outputVar: p.emailSaveAs || 'emailResult',
+      }
+    case 'MQTT':
+      return {
+        chip: (p.mqttOp || 'publish').toUpperCase(),
+        chipTone: 'violet',
+        text: p.mqttTopic?.trim() || p.mqttUrl || 'Configure MQTT',
+        outputVar: p.mqttOp === 'publish' ? undefined : p.mqttSaveAs || 'mqttMsg',
+      }
+    case 'REDIS':
+      return {
+        chip: (p.redisOp || 'get').toUpperCase(),
+        chipTone: 'rose',
+        text: p.redisKey?.trim() || p.redisCommand || 'Configure Redis',
+        outputVar: p.redisSaveAs || 'redisValue',
+      }
+    case 'KAFKA':
+      return {
+        chip: p.kafkaOp === 'consume_batch' ? 'CONSUME' : 'PRODUCE',
+        chipTone: 'neutral',
+        text: p.kafkaTopic?.trim() || p.kafkaBrokers || 'Configure Kafka',
+        outputVar: p.kafkaSaveAs || 'kafkaResult',
+      }
     default: {
       const entry = catalogEntry(step.type)
       return { text: entry?.description ?? '' }

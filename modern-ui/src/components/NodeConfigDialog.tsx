@@ -15,7 +15,7 @@ import { Textarea } from './ui/textarea'
 import { Slider } from './ui/slider'
 import { ScrollArea } from './ui/scroll-area'
 import { toast } from 'sonner'
-import { Clock, ScanLine, Radio, Smartphone, Terminal, ChevronsUpDown, Check, RefreshCw, Box, Workflow, Variable, Database, FileCode2, GitBranch, FileText, Globe, Server, Network, Code2, ShieldCheck, Timer, Repeat, Ban, Sparkles, StickyNote, Wand2, Bell, Repeat2, Split, Shuffle, Plus, Trash2, Settings2, FolderOpen, Save, ListOrdered, Activity, Wifi, Send, Table, Lock, Calendar, Clipboard, ExternalLink, MessageSquare, Share2 } from 'lucide-react'
+import { Clock, ScanLine, Radio, Smartphone, Terminal, ChevronsUpDown, Check, RefreshCw, Box, Workflow, Variable, Database, FileCode2, GitBranch, FileText, Globe, Server, Network, Code2, ShieldCheck, Timer, Repeat, Ban, Sparkles, StickyNote, Wand2, Bell, Repeat2, Split, Shuffle, Plus, Trash2, Settings2, FolderOpen, Save, ListOrdered, Activity, Wifi, Send, Table, Lock, Calendar, Clipboard, ExternalLink, MessageSquare, Share2, Pin, PinOff, Bot, KeyRound, Hourglass, Volume2, GitCompare, Pause, Cpu, Container, Camera, FileSpreadsheet, Archive, Mail, Layers } from 'lucide-react'
 import { EdgeBlockNodeConfig, EdgeProcessNodeConfig } from './EdgeAutomationNodeConfig'
 import { PowerNodeConfigFields } from './automation/PowerNodeConfigFields'
 import { CustomCodeConfigFields } from './automation/CustomCodeConfigFields'
@@ -30,7 +30,7 @@ import { Switch } from './ui/switch'
 import { UpcSerialModeToggle } from './UpcSerialModeToggle'
 import { StandardVariablesReference, VariablePresetPicker } from './VariablePresetPicker'
 import { VariableAutocompleteInput } from './automation/VariableAutocompleteInput'
-import type { AutomationStep, ActionType, ConditionOp, LogLevel, HttpMethod, HttpAuthType, ScriptLang, VarType, AutomationSequence, GenerateKind, StopScope, TransformOp, NotifyLevel, SwitchCase, RandomBranch, NodeOnError, TcpNodeMode, TcpLineEnding } from '@/lib/automation-types'
+import type { AutomationStep, ActionType, ConditionOp, LogLevel, HttpMethod, HttpAuthType, ScriptLang, VarType, AutomationSequence, GenerateKind, StopScope, TransformOp, NotifyLevel, SwitchCase, RandomBranch, NodeOnError, TcpNodeMode, TcpLineEnding, FrameColor } from '@/lib/automation-types'
 import { CONDITION_OPS, VAR_TYPES, GENERATE_KINDS, TRANSFORM_OPS, NOTIFY_LEVELS, NODE_ON_ERROR_OPTIONS, TCP_NODE_MODES, HTTP_AUTH_TYPES, SCRIPT_LANG_OPTIONS, nodeSupportsErrorPolicy, resolveNodePolicy } from '@/lib/automation-types'
 import { InterTagDelayInput } from '@/components/InterTagDelayInput'
 import { AleApiClient, type LogicalDevice } from '@/lib/ale-api'
@@ -101,6 +101,24 @@ const STEP_TYPE_STYLES: Record<ActionType, { border: string; bg: string; icon: s
   OPEN_APP: { border: 'border-blue-400/40', bg: 'bg-blue-400/10', icon: 'text-blue-400' },
   PROMPT_INPUT: { border: 'border-amber-400/40', bg: 'bg-amber-400/10', icon: 'text-amber-400' },
   PARALLEL_BRANCH: { border: 'border-cyan-400/40', bg: 'bg-cyan-400/10', icon: 'text-cyan-400' },
+  KV_STORE: { border: 'border-amber-400/40', bg: 'bg-amber-400/10', icon: 'text-amber-400' },
+  RATE_LIMIT: { border: 'border-orange-400/40', bg: 'bg-orange-400/10', icon: 'text-orange-400' },
+  WAIT_EVENT: { border: 'border-yellow-400/40', bg: 'bg-yellow-400/10', icon: 'text-yellow-400' },
+  SPEAK: { border: 'border-sky-400/40', bg: 'bg-sky-400/10', icon: 'text-sky-400' },
+  COMPARE: { border: 'border-teal-400/40', bg: 'bg-teal-400/10', icon: 'text-teal-400' },
+  AI_PROMPT: { border: 'border-violet-400/40', bg: 'bg-violet-400/10', icon: 'text-violet-400' },
+  REPORT: { border: 'border-indigo-400/40', bg: 'bg-indigo-400/10', icon: 'text-indigo-400' },
+  SYSTEM_INFO: { border: 'border-cyan-400/40', bg: 'bg-cyan-400/10', icon: 'text-cyan-400' },
+  GIT: { border: 'border-orange-400/40', bg: 'bg-orange-400/10', icon: 'text-orange-400' },
+  DOCKER: { border: 'border-sky-400/40', bg: 'bg-sky-400/10', icon: 'text-sky-400' },
+  SCREENSHOT: { border: 'border-rose-400/40', bg: 'bg-rose-400/10', icon: 'text-rose-400' },
+  BROWSER: { border: 'border-blue-400/40', bg: 'bg-blue-400/10', icon: 'text-blue-400' },
+  SPREADSHEET: { border: 'border-emerald-400/40', bg: 'bg-emerald-400/10', icon: 'text-emerald-400' },
+  ARCHIVE: { border: 'border-amber-400/40', bg: 'bg-amber-400/10', icon: 'text-amber-400' },
+  EMAIL: { border: 'border-rose-400/40', bg: 'bg-rose-400/10', icon: 'text-rose-400' },
+  MQTT: { border: 'border-purple-400/40', bg: 'bg-purple-400/10', icon: 'text-purple-400' },
+  REDIS: { border: 'border-red-400/40', bg: 'bg-red-400/10', icon: 'text-red-400' },
+  KAFKA: { border: 'border-slate-400/40', bg: 'bg-slate-400/10', icon: 'text-slate-400' },
 }
 
 export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenChange, step: savedStep, onSave, onSaveParams, host, alePort, customPort, fixedTabDelay, handheldTabDelay, sequences, currentSequenceId, vaultVarNames }: NodeConfigDialogProps) {
@@ -155,6 +173,8 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
     setDraftParams(savedStep.params)
     setSettingsOpen(
       savedStep.params.retryOnFail === true
+        || savedStep.params.breakpoint === true
+        || Boolean(savedStep.params.pinnedOutput && Object.keys(savedStep.params.pinnedOutput).length > 0)
         || (!!savedStep.params.onError && savedStep.params.onError !== 'stop')
         || !!savedStep.params.notes?.trim(),
     )
@@ -299,8 +319,8 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-6 pt-5 pb-3.5 pr-14 border-b border-border/50 shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium ${style.border} ${style.bg} ${style.icon}`}>
               {step.type === 'DELAY' && <Clock className="h-3 w-3" />}
@@ -344,6 +364,24 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
               {step.type === 'OPEN_APP' && <ExternalLink className="h-3 w-3" />}
               {step.type === 'PROMPT_INPUT' && <MessageSquare className="h-3 w-3" />}
               {step.type === 'PARALLEL_BRANCH' && <Share2 className="h-3 w-3" />}
+              {step.type === 'KV_STORE' && <KeyRound className="h-3 w-3" />}
+              {step.type === 'RATE_LIMIT' && <Hourglass className="h-3 w-3" />}
+              {step.type === 'WAIT_EVENT' && <Pause className="h-3 w-3" />}
+              {step.type === 'SPEAK' && <Volume2 className="h-3 w-3" />}
+              {step.type === 'COMPARE' && <GitCompare className="h-3 w-3" />}
+              {step.type === 'AI_PROMPT' && <Bot className="h-3 w-3" />}
+              {step.type === 'REPORT' && <FileText className="h-3 w-3" />}
+              {step.type === 'SYSTEM_INFO' && <Cpu className="h-3 w-3" />}
+              {step.type === 'GIT' && <GitBranch className="h-3 w-3" />}
+              {step.type === 'DOCKER' && <Container className="h-3 w-3" />}
+              {step.type === 'SCREENSHOT' && <Camera className="h-3 w-3" />}
+              {step.type === 'BROWSER' && <Globe className="h-3 w-3" />}
+              {step.type === 'SPREADSHEET' && <FileSpreadsheet className="h-3 w-3" />}
+              {step.type === 'ARCHIVE' && <Archive className="h-3 w-3" />}
+              {step.type === 'EMAIL' && <Mail className="h-3 w-3" />}
+              {step.type === 'MQTT' && <Radio className="h-3 w-3" />}
+              {step.type === 'REDIS' && <Database className="h-3 w-3" />}
+              {step.type === 'KAFKA' && <Layers className="h-3 w-3" />}
               {step.type === 'CUSTOM_MESSAGE' ? 'TCP' : step.type}
             </span>
             {step.name}
@@ -351,7 +389,7 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
           <DialogDescription>Configure this node's parameters</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-6 py-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-4 space-y-6">
           <div className="space-y-2">
             <Label>Step Name</Label>
             <Input
@@ -1991,6 +2029,54 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
                     The selected sequence no longer exists — pick another.
                   </p>
                 )}
+                {selected && (selected.inputs?.length ?? 0) > 0 && (
+                  <div className="space-y-2 rounded-lg border border-border/50 bg-background/60 p-3">
+                    <Label className="text-xs font-semibold">Input Arguments</Label>
+                    <div className="space-y-2">
+                      {selected.inputs!.map((inp) => (
+                        <div key={inp.name} className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs font-medium">{inp.name}</span>
+                            <span className="rounded bg-muted px-1 py-px font-mono text-[9.5px] text-muted-foreground">
+                              {inp.type}
+                            </span>
+                            {inp.required && (
+                              <span className="rounded bg-rose-500/15 px-1 py-px text-[9.5px] font-medium text-rose-600 dark:text-rose-400">
+                                required
+                              </span>
+                            )}
+                            {inp.description && (
+                              <span className="truncate text-[10.5px] text-muted-foreground">{inp.description}</span>
+                            )}
+                          </div>
+                          <Input
+                            value={step.params.callArgs?.[inp.name] ?? ''}
+                            onChange={(e) =>
+                              patchParams({
+                                callArgs: { ...(step.params.callArgs ?? {}), [inp.name]: e.target.value },
+                              })
+                            }
+                            placeholder={inp.default !== undefined ? `Default: ${inp.default}` : `Value or {{var}}`}
+                            className="h-8 font-mono text-xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {selected && (selected.outputs?.length ?? 0) > 0 && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">
+                      Output Prefix (declared: {selected.outputs!.join(', ')})
+                    </Label>
+                    <Input
+                      value={step.params.callOutputPrefix ?? ''}
+                      onChange={(e) => patchParams({ callOutputPrefix: e.target.value })}
+                      placeholder="Optional prefix, e.g. sub_"
+                      className="h-8 font-mono text-xs"
+                    />
+                  </div>
+                )}
                 <p className="text-[11px] text-muted-foreground">
                   Recursive calls (a sequence calling itself, directly or in a cycle) are detected and
                   skipped; nesting is capped at 20 levels.
@@ -2808,18 +2894,24 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
             host={host}
           />
 
-          {/* Node settings — shared by every executing node (n8n "Settings" tab). */}
-          {nodeSupportsErrorPolicy(step.type) && (() => {
+          {/* Node settings — shared by every non-comment node (n8n "Settings" tab). */}
+          {step.type !== 'COMMENT' && (() => {
+            const supportsPolicy = nodeSupportsErrorPolicy(step.type)
             const policy = resolveNodePolicy(step.params)
-            const retry = step.params.retryOnFail === true
+            const retry = supportsPolicy && step.params.retryOnFail === true
+            const hasBreakpoint = step.params.breakpoint === true
+            const pinnedKeys = step.params.pinnedOutput ? Object.keys(step.params.pinnedOutput) : []
+            const hasPinned = pinnedKeys.length > 0
             return (
               <details className="group rounded-xl border border-border/50 bg-muted/10 open:bg-muted/15" open={settingsOpen} onToggle={(e) => setSettingsOpen((e.target as HTMLDetailsElement).open)}>
                 <summary className="flex cursor-pointer select-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
                   <Settings2 className="h-4 w-4 text-muted-foreground" />
                   Settings
                   <span className="ml-auto flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+                    {hasBreakpoint && <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-600 dark:text-rose-400">breakpoint</span>}
+                    {hasPinned && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-600 dark:text-amber-400">pinned ({pinnedKeys.length})</span>}
                     {retry && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-600 dark:text-amber-400">retry ×{policy.maxTries}</span>}
-                    {policy.onError !== 'stop' && (
+                    {supportsPolicy && policy.onError !== 'stop' && (
                       <span className="rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-600 dark:text-orange-400">
                         {policy.onError === 'errorOutput' ? 'error output' : 'continue on error'}
                       </span>
@@ -2830,61 +2922,98 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
                 <div className="space-y-4 border-t border-border/40 px-4 pb-4 pt-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="space-y-0.5">
-                      <Label htmlFor="node-retry-on-fail">Retry on fail</Label>
-                      <p className="text-xs text-muted-foreground">Re-run this node when it throws before giving up.</p>
+                      <Label htmlFor="node-breakpoint">Breakpoint</Label>
+                      <p className="text-xs text-muted-foreground">Pause execution right before this node runs (F9 on canvas).</p>
                     </div>
                     <Switch
-                      id="node-retry-on-fail"
-                      checked={retry}
-                      onCheckedChange={(v) => patchParams({ retryOnFail: v })}
+                      id="node-breakpoint"
+                      checked={hasBreakpoint}
+                      onCheckedChange={(v) => patchParams({ breakpoint: v })}
                     />
                   </div>
-                  {retry && (
-                    <div className="grid grid-cols-2 gap-3 pl-1">
-                      <div className="space-y-1">
-                        <Label className="text-xs">Max tries</Label>
-                        <Input
-                          type="number" min={1} max={10}
-                          value={step.params.retryMaxTries ?? 3}
-                          onChange={(e) => patchParams({ retryMaxTries: Math.min(10, Math.max(1, parseInt(e.target.value) || 1)) })}
-                          className="h-9 font-mono text-xs"
-                        />
+                  {hasPinned && (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+                          <Pin className="h-3.5 w-3.5" />
+                          Output pinned ({pinnedKeys.length} variable{pinnedKeys.length === 1 ? '' : 's'})
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Runs reuse the frozen output without executing this node.
+                        </p>
                       </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs">Wait between tries (ms)</Label>
-                        <Input
-                          type="number" min={0} max={60000} step={100}
-                          value={step.params.retryWaitMs ?? 1000}
-                          onChange={(e) => patchParams({ retryWaitMs: Math.min(60000, Math.max(0, parseInt(e.target.value) || 0)) })}
-                          className="h-9 font-mono text-xs"
-                        />
-                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1 text-xs"
+                        onClick={() => patchParams({ pinnedOutput: undefined, pinnedAt: undefined })}
+                      >
+                        <PinOff className="h-3 w-3" /> Unpin
+                      </Button>
                     </div>
                   )}
-                  <div className="space-y-1.5">
-                    <Label>On error</Label>
-                    <Select
-                      value={policy.onError}
-                      onValueChange={(v) => patchParams({ onError: v as NodeOnError })}
-                    >
-                      <SelectTrigger className="h-9">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {NODE_ON_ERROR_OPTIONS.map((o) => (
-                          <SelectItem key={o.value} value={o.value}>
-                            <div className="flex flex-col">
-                              <span>{o.label}</span>
-                              <span className="text-[11px] text-muted-foreground">{o.hint}</span>
-                            </div>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">
-                      The error message is always available afterwards as <code className="rounded bg-muted px-1">{'{{lastError}}'}</code> and <code className="rounded bg-muted px-1">{'{{lastErrorNode}}'}</code>.
-                    </p>
-                  </div>
+                  {supportsPolicy && (
+                    <>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <Label htmlFor="node-retry-on-fail">Retry on fail</Label>
+                          <p className="text-xs text-muted-foreground">Re-run this node when it throws before giving up.</p>
+                        </div>
+                        <Switch
+                          id="node-retry-on-fail"
+                          checked={retry}
+                          onCheckedChange={(v) => patchParams({ retryOnFail: v })}
+                        />
+                      </div>
+                      {retry && (
+                        <div className="grid grid-cols-2 gap-3 pl-1">
+                          <div className="space-y-1">
+                            <Label className="text-xs">Max tries</Label>
+                            <Input
+                              type="number" min={1} max={10}
+                              value={step.params.retryMaxTries ?? 3}
+                              onChange={(e) => patchParams({ retryMaxTries: Math.min(10, Math.max(1, parseInt(e.target.value) || 1)) })}
+                              className="h-9 font-mono text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Wait between tries (ms)</Label>
+                            <Input
+                              type="number" min={0} max={60000} step={100}
+                              value={step.params.retryWaitMs ?? 1000}
+                              onChange={(e) => patchParams({ retryWaitMs: Math.min(60000, Math.max(0, parseInt(e.target.value) || 0)) })}
+                              className="h-9 font-mono text-xs"
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <div className="space-y-1.5">
+                        <Label>On error</Label>
+                        <Select
+                          value={policy.onError}
+                          onValueChange={(v) => patchParams({ onError: v as NodeOnError })}
+                        >
+                          <SelectTrigger className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {NODE_ON_ERROR_OPTIONS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                <div className="flex flex-col">
+                                  <span>{o.label}</span>
+                                  <span className="text-[11px] text-muted-foreground">{o.hint}</span>
+                                </div>
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">
+                          The error message is always available afterwards as <code className="rounded bg-muted px-1">{'{{lastError}}'}</code> and <code className="rounded bg-muted px-1">{'{{lastErrorNode}}'}</code>.
+                        </p>
+                      </div>
+                    </>
+                  )}
                   <div className="space-y-1.5">
                     <Label>Notes</Label>
                     <Textarea
@@ -2894,13 +3023,57 @@ export const NodeConfigDialog = memo(function NodeConfigDialog({ open, onOpenCha
                       className="min-h-[60px] text-xs"
                     />
                   </div>
+                  <div className="space-y-2 border-t border-border/40 pt-3">
+                    <Label className="text-xs font-semibold">Appearance</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => patchParams({ uiColor: undefined })}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] ${!step.params.uiColor ? 'border-primary bg-primary/10 font-medium' : 'border-border/60 text-muted-foreground'}`}
+                      >
+                        Default
+                      </button>
+                      {(['blue', 'emerald', 'amber', 'purple', 'cyan', 'rose', 'slate'] as FrameColor[]).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => patchParams({ uiColor: c })}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] capitalize ${step.params.uiColor === c ? 'border-primary bg-primary/15 font-semibold' : 'border-border/60 text-muted-foreground'}`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Emoji (≤4 chars)</Label>
+                        <Input
+                          value={step.params.uiEmoji ?? ''}
+                          maxLength={4}
+                          onChange={(e) => patchParams({ uiEmoji: e.target.value.slice(0, 4) })}
+                          placeholder="🚀"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Custom badge (≤12 chars)</Label>
+                        <Input
+                          value={step.params.uiBadge ?? ''}
+                          maxLength={12}
+                          onChange={(e) => patchParams({ uiBadge: e.target.value.slice(0, 12) })}
+                          placeholder="CRITICAL"
+                          className="h-8 font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </details>
             )
           })()}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="px-6 py-3.5 border-t border-border/50 shrink-0">
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Close
           </Button>

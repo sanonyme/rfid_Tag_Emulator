@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_EXECUTIONS,
+  MAX_FULL_EXECUTIONS,
   MAX_EXECUTION_LOG_LINES,
   formatDuration,
   formatRelativeTime,
   pushExecution,
   snapshotLog,
+  trimExecutionsForStorage,
   updateExecution,
   type ExecutionRecord,
 } from '../automation-executions'
@@ -41,6 +43,31 @@ describe('execution history', () => {
     expect(snap.logTruncated).toBe(true)
     expect(snap.log).toHaveLength(MAX_EXECUTION_LOG_LINES)
     expect(snap.log[snap.log.length - 1]).toBe(`l${MAX_EXECUTION_LOG_LINES + 9}`)
+  })
+
+  it('strips log and path beyond the newest 25 records when saving', () => {
+    const records: ExecutionRecord[] = Array.from({ length: MAX_FULL_EXECUTIONS + 5 }, (_, i) => ({
+      ...rec(`r${i}`, i),
+      log: [`line ${i}`],
+      path: [
+        {
+          stepId: 's1',
+          seqId: 'seq1',
+          input: {},
+          output: { a: '1' },
+          startOffsetMs: 0,
+          durationMs: 12,
+          state: 'success' as const,
+        },
+      ],
+    }))
+    const trimmed = trimExecutionsForStorage(records)
+    expect(trimmed).toHaveLength(MAX_FULL_EXECUTIONS + 5)
+    expect(trimmed[0]!.log).toEqual(['line 0'])
+    expect(trimmed[0]!.path).toHaveLength(1)
+    expect(trimmed[MAX_FULL_EXECUTIONS - 1]!.log).toHaveLength(1)
+    expect(trimmed[MAX_FULL_EXECUTIONS]!.log).toEqual([])
+    expect(trimmed[MAX_FULL_EXECUTIONS]!.path).toBeUndefined()
   })
 
   it('formats durations and relative times', () => {

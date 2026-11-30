@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Search, Plus, Sparkles, GripVertical, Layers } from 'lucide-react'
+import { Search, Plus, Sparkles, GripVertical, Layers, Trash2 } from 'lucide-react'
 import { Input } from '../ui/input'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
@@ -12,6 +12,7 @@ import {
 } from '@/lib/automation-node-catalog'
 import { NODE_VISUAL_STYLES } from '@/lib/automation-node-styles'
 import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from '@/lib/automation-templates'
+import type { AutomationSnippet } from '@/lib/automation-snippets'
 import { cn } from '@/lib/utils'
 
 export const DND_NODE_MIME = 'application/zeus-automation-node'
@@ -22,6 +23,7 @@ const CATEGORY_FILTER_OPTIONS: { value: NodeCategory | 'all'; label: string }[] 
   { value: 'data', label: 'Data' },
   { value: 'flow', label: 'Flow' },
   { value: 'utility', label: 'Desktop' },
+  { value: 'system', label: 'System' },
   { value: 'devices', label: 'RFID' },
   { value: 'edge', label: 'Edge' },
 ]
@@ -59,7 +61,7 @@ export function NodeLibraryDrawer({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search 40+ nodes…"
+            placeholder="Search 55+ nodes…"
             className="h-8 pl-8 text-xs"
           />
         </div>
@@ -164,12 +166,24 @@ const TEMPLATE_CATEGORY_OPTIONS: { value: WorkflowTemplate['category'] | 'all'; 
 export function WorkflowTemplatesDrawer({
   onInsertSequences,
   onLoadFullDemo,
+  snippets = [],
+  onInsertSnippet,
+  onDeleteSnippet,
 }: {
   onInsertSequences: (seqs: AutomationSequence[], templateName: string) => void
   onLoadFullDemo: () => void
+  snippets?: AutomationSnippet[]
+  onInsertSnippet?: (snippet: AutomationSnippet) => void
+  onDeleteSnippet?: (id: string) => void
 }) {
   const [filter, setFilter] = useState('')
   const [category, setCategory] = useState<WorkflowTemplate['category'] | 'all'>('all')
+
+  const matchingSnippets = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    if (!q) return snippets
+    return snippets.filter((s) => s.name.toLowerCase().includes(q))
+  }, [snippets, filter])
 
   const items = useMemo(() => {
     const q = filter.trim().toLowerCase()
@@ -229,6 +243,44 @@ export function WorkflowTemplatesDrawer({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
+        {matchingSnippets.length > 0 && onInsertSnippet && (
+          <div className="space-y-1.5 pb-2 border-b border-border/50">
+            <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              My Snippets ({matchingSnippets.length})
+            </div>
+            {matchingSnippets.map((sn) => (
+              <div
+                key={sn.id}
+                className="rounded-xl border border-primary/25 bg-primary/5 p-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-semibold">{sn.name}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-[10px] text-muted-foreground">{sn.steps.length}n</span>
+                    {onDeleteSnippet && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSnippet(sn.id)}
+                        className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                        title="Delete snippet"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 w-full gap-1 text-[11px]"
+                  onClick={() => onInsertSnippet(sn)}
+                >
+                  <Plus className="h-3 w-3" /> Insert Snippet
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
         {items.length === 0 ? (
           <p className="py-8 text-center text-xs text-muted-foreground">No templates match your filter.</p>
         ) : (

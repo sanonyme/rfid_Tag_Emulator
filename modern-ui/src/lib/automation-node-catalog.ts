@@ -6,7 +6,7 @@
  */
 import type { ActionType } from './automation-types'
 
-export type NodeCategory = 'integrations' | 'data' | 'flow' | 'utility' | 'devices' | 'edge'
+export type NodeCategory = 'integrations' | 'data' | 'flow' | 'utility' | 'system' | 'devices' | 'edge'
 
 export interface NodeCatalogEntry {
   type: ActionType
@@ -24,8 +24,9 @@ export const NODE_CATEGORY_META: Record<NodeCategory, { label: string; order: nu
   data: { label: 'Data & Pipeline', order: 1 },
   flow: { label: 'Flow Control', order: 2 },
   utility: { label: 'Desktop & Utility', order: 3 },
-  devices: { label: 'RFID & Sockets', order: 4 },
-  edge: { label: 'Edge API', order: 5 },
+  system: { label: 'System & DevOps', order: 4 },
+  devices: { label: 'RFID & Sockets', order: 5 },
+  edge: { label: 'Edge API', order: 6 },
 }
 
 export const NODE_CATALOG: NodeCatalogEntry[] = [
@@ -71,6 +72,26 @@ export const NODE_CATALOG: NodeCatalogEntry[] = [
   { type: 'LOG', label: 'Log Message', category: 'utility', description: 'Write a line to the activity log', keywords: ['print', 'console', 'debug', 'trace'] },
   { type: 'NOTIFY', label: 'Notify (Toast & Desktop)', category: 'utility', description: 'Pop an in-app toast and/or native OS desktop notification', keywords: ['toast', 'alert', 'message', 'popup', 'desktop', 'notification', 'os'] },
   { type: 'COMMENT', label: 'Comment', category: 'utility', description: 'A note on the canvas — does nothing at runtime', keywords: ['note', 'sticky', 'doc', 'label'] },
+  { type: 'AI_PROMPT', label: 'AI / LLM Prompt', category: 'integrations', description: 'Prompt Gemini, OpenAI, or local Ollama with {{variables}} and optional JSON output', keywords: ['ai', 'llm', 'gemini', 'openai', 'gpt', 'ollama', 'prompt', 'json'] },
+  { type: 'KV_STORE', label: 'Key-Value Store', category: 'data', description: 'Persist counters, timestamps, and values across runs in localStorage', keywords: ['kv', 'store', 'persist', 'cache', 'counter', 'state'] },
+  { type: 'COMPARE', label: 'Compare / Diff', category: 'data', description: 'Line-by-line LCS diff for text, JSON, or local files', keywords: ['diff', 'compare', 'lcs', 'json', 'file'] },
+  { type: 'RATE_LIMIT', label: 'Rate Limit / Debounce', category: 'flow', description: 'Throttle noisy loops or debounce alerts with KV-backed sliding window', keywords: ['rate', 'limit', 'debounce', 'throttle', 'cooldown'] },
+  { type: 'WAIT_EVENT', label: 'Wait for Event', category: 'flow', description: 'Pause mid-run until a webhook, file change, or manual Resume arrives', keywords: ['wait', 'event', 'webhook', 'file', 'manual', 'resume', 'pause'] },
+  { type: 'SPEAK', label: 'Text-to-Speech', category: 'utility', description: 'Speak a templated message aloud using the OS speech synthesizer', keywords: ['tts', 'speak', 'voice', 'audio', 'speech'] },
+  { type: 'REPORT', label: 'Generate Report (HTML / PDF)', category: 'utility', description: 'Render styled HTML or PDF reports from sections and JSON tables', keywords: ['report', 'html', 'pdf', 'export', 'table'] },
+  { type: 'SCREENSHOT', label: 'Screenshot / Screen Record', category: 'utility', description: 'Capture a display PNG screenshot or WebM screen recording', keywords: ['screenshot', 'screen', 'capture', 'record', 'video', 'png'] },
+  { type: 'BROWSER', label: 'Browser Automation', category: 'utility', description: 'Run scripted click, type, wait, extract, eval, and screenshot actions in Chromium', keywords: ['browser', 'web', 'scrape', 'dom', 'click', 'extract', 'electron'] },
+  { type: 'SPREADSHEET', label: 'Excel / Google Sheets', category: 'data', description: 'Read, write, or append rows in local .xlsx files or Google Sheets', keywords: ['excel', 'xlsx', 'sheets', 'spreadsheet', 'google', 'table'] },
+  { type: 'ARCHIVE', label: 'Zip / Unzip Archive', category: 'data', description: 'Compress files/folders into .zip, extract archives, or list zip contents', keywords: ['zip', 'unzip', 'archive', 'compress', 'extract'] },
+
+  // System & DevOps
+  { type: 'SYSTEM_INFO', label: 'System Info', category: 'system', description: 'Read live CPU, RAM, disk usage, top processes, network interfaces, or public IP', keywords: ['cpu', 'ram', 'memory', 'disk', 'process', 'network', 'ip', 'sysinfo'] },
+  { type: 'GIT', label: 'Git Command', category: 'system', description: 'Run git status, pull, push, commit, checkout, log, or diff in a repo', keywords: ['git', 'repo', 'commit', 'push', 'pull', 'branch', 'devops'] },
+  { type: 'DOCKER', label: 'Docker Control', category: 'system', description: 'List containers/stats, read logs, start/stop/restart, or exec inside Docker', keywords: ['docker', 'container', 'logs', 'exec', 'devops'] },
+  { type: 'EMAIL', label: 'Email (SMTP / IMAP)', category: 'integrations', description: 'Send HTML/text emails via SMTP or fetch inbox messages via IMAP', keywords: ['email', 'smtp', 'imap', 'mail', 'gmail', 'notification'] },
+  { type: 'MQTT', label: 'MQTT Pub / Sub', category: 'integrations', description: 'Publish MQTT messages, subscribe to a topic, or do request/reply', keywords: ['mqtt', 'iot', 'broker', 'pubsub', 'topic'] },
+  { type: 'REDIS', label: 'Redis Client', category: 'integrations', description: 'Run GET, SET, DEL, INCR, LPUSH, RPOP, PUBLISH, or custom Redis commands', keywords: ['redis', 'cache', 'queue', 'pubsub', 'keyvalue'] },
+  { type: 'KAFKA', label: 'Kafka Produce / Consume', category: 'integrations', description: 'Produce records or consume a bounded batch of messages from Kafka topics', keywords: ['kafka', 'stream', 'topic', 'producer', 'consumer', 'event'] },
 
   // RFID & Sockets
   { type: 'FIXED_TAG', label: 'Fixed Reader Scan', category: 'devices', description: 'Emulate tags on a fixed reader (LLRP, auto-connect, antennas, RSSI)', keywords: ['rfid', 'epc', 'upc', 'antenna', 'llrp', 'read', 'fixed'] },

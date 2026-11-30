@@ -921,6 +921,125 @@ export interface ElectronAPI {
     title: string
     body: string
   }) => Promise<{ ok: boolean; error?: string }>
+  automationExportReportPdf?: (payload: {
+    html: string
+    outputPath?: string
+  }) => Promise<{ ok: true; path: string } | { ok: false; error: string }>
+  automationSystemInfo?: (payload: {
+    metric: 'summary' | 'cpu' | 'memory' | 'disk' | 'processes' | 'network' | 'publicIp'
+    diskPath?: string
+  }) => Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }>
+  automationGitCmd?: (payload: {
+    op: 'status' | 'pull' | 'push' | 'commit' | 'checkout' | 'log' | 'diff' | 'custom'
+    repoPath: string
+    branch?: string
+    message?: string
+    customArgs?: string
+    timeoutMs?: number
+  }) => Promise<{ ok: true; stdout: string; stderr: string; branch?: string; changed?: number } | { ok: false; error: string }>
+  automationDockerCmd?: (payload: {
+    op: 'ps' | 'logs' | 'start' | 'stop' | 'restart' | 'exec' | 'stats' | 'custom'
+    container?: string
+    command?: string
+    tail?: number
+    customArgs?: string
+    timeoutMs?: number
+  }) => Promise<{ ok: true; stdout: string; stderr: string; rows?: Record<string, unknown>[] } | { ok: false; error: string }>
+  automationScreenshot?: (payload: {
+    displayIndex?: number
+    outputPath?: string
+  }) => Promise<{ ok: true; path: string; width: number; height: number } | { ok: false; error: string }>
+  automationRecordSource?: (payload: {
+    displayIndex?: number
+  }) => Promise<{ ok: true; sourceId: string; name: string } | { ok: false; error: string }>
+  automationRecordSave?: (payload: {
+    outputPath?: string
+    base64: string
+  }) => Promise<{ ok: true; path: string; bytes: number } | { ok: false; error: string }>
+  automationBrowserRun?: (payload: {
+    initialUrl?: string
+    script: string
+    headless?: boolean
+    timeoutMs?: number
+  }) => Promise<{ ok: true; url: string; title: string; extracted: Record<string, string>; screenshots: string[] } | { ok: false; error: string }>
+  automationSpreadsheetOp?: (payload: {
+    op: 'read' | 'write' | 'append'
+    filePath: string
+    sheetName?: string
+    dataJson?: string
+  }) => Promise<{ ok: true; data?: Record<string, unknown>[]; rowCount: number } | { ok: false; error: string }>
+  automationArchiveOp?: (payload: {
+    op: 'zip' | 'unzip' | 'list'
+    sourcePath: string
+    destPath?: string
+  }) => Promise<{ ok: true; count: number; entries?: string[]; destPath?: string } | { ok: false; error: string }>
+  automationEmailSend?: (payload: {
+    host: string
+    port?: number
+    secure?: boolean
+    user?: string
+    pass?: string
+    from: string
+    to: string
+    subject: string
+    body: string
+    isHtml?: boolean
+    attachments?: string[]
+    timeoutMs?: number
+  }) => Promise<{ ok: true; messageId: string; accepted: string[] } | { ok: false; error: string }>
+  automationEmailFetch?: (payload: {
+    host: string
+    port?: number
+    secure?: boolean
+    user: string
+    pass: string
+    mailbox?: string
+    unseenOnly?: boolean
+    subjectFilter?: string
+    limit?: number
+    sinceUid?: number
+    timeoutMs?: number
+  }) => Promise<
+    | { ok: true; messages: { uid: number; from: string; subject: string; date: string; text: string }[]; highestUid: number }
+    | { ok: false; error: string }
+  >
+  automationMqttOp?: (payload: {
+    op: 'publish' | 'subscribe_one' | 'request_reply'
+    url: string
+    username?: string
+    password?: string
+    topic: string
+    replyTopic?: string
+    message?: string
+    qos?: 0 | 1 | 2
+    retain?: boolean
+    timeoutMs?: number
+  }) => Promise<{ ok: true; topic: string; message: string } | { ok: false; error: string }>
+  automationRedisOp?: (payload: {
+    op: 'get' | 'set' | 'del' | 'incr' | 'lpush' | 'rpop' | 'publish' | 'custom'
+    url: string
+    key?: string
+    value?: string
+    ttlSec?: number
+    customCommand?: string
+    customArgs?: string
+    timeoutMs?: number
+  }) => Promise<{ ok: true; value: string } | { ok: false; error: string }>
+  automationKafkaOp?: (payload: {
+    op: 'produce' | 'consume_batch'
+    brokers: string
+    clientId?: string
+    topic: string
+    key?: string
+    value?: string
+    groupId?: string
+    maxMessages?: number
+    fromBeginning?: boolean
+    timeoutMs?: number
+  }) => Promise<
+    | { ok: true; messages?: { offset: string; key: string; value: string }[]; count: number }
+    | { ok: false; error: string }
+  >
 }
 
 

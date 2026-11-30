@@ -29,10 +29,12 @@ import {
   Copy,
   Check,
   FolderOpen,
+  Mail,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { CRON_PRESETS, getNextCronDate, validateCronExpression } from '@/lib/automation-cron'
-import type { AutomationSequence, AutomationTrigger, TriggerType } from '@/lib/automation-types'
+import type { ErrorWorkflowConfig } from '@/lib/automation-run-queue'
+import type { AutomationSequence, AutomationTrigger, TriggerOverlapPolicy, TriggerType } from '@/lib/automation-types'
 import { cn } from '@/lib/utils'
 
 interface AutomationTriggersDialogProps {
@@ -42,6 +44,10 @@ interface AutomationTriggersDialogProps {
   triggers: AutomationTrigger[]
   onSaveTriggers: (triggers: AutomationTrigger[]) => void
   onTestFire?: (trigger: AutomationTrigger) => void
+  errorWorkflow?: ErrorWorkflowConfig
+  onSaveErrorWorkflow?: (cfg: ErrorWorkflowConfig) => void
+  maxQueuedRuns?: number
+  onSaveMaxQueuedRuns?: (n: number) => void
 }
 
 export const TRIGGERS_STORAGE_KEY = 'rfid-automation-triggers'
@@ -72,6 +78,10 @@ export function AutomationTriggersDialog({
   triggers,
   onSaveTriggers,
   onTestFire,
+  errorWorkflow,
+  onSaveErrorWorkflow,
+  maxQueuedRuns = 10,
+  onSaveMaxQueuedRuns,
 }: AutomationTriggersDialogProps) {
   const [items, setItems] = useState<AutomationTrigger[]>(triggers)
   const [activeTab, setActiveTab] = useState<string | null>(null)
@@ -98,16 +108,27 @@ export function AutomationTriggersDialog({
             ? 'Folder Watcher'
             : type === 'cron'
               ? 'Cron Schedule'
-              : 'Scheduled Interval',
+              : type === 'email'
+                ? 'Email Inbox (IMAP)'
+                : 'Scheduled Interval',
       type,
       enabled: false,
       targetSequenceId: firstSeqId,
+      overlapPolicy: 'queue',
       webhookPort: 8989,
       webhookPath: `/webhook/test-${Math.floor(Math.random() * 1000)}`,
       watcherPath: '',
       watcherPattern: '*.csv',
       intervalSeconds: 60,
       cronExpression: '*/5 * * * *',
+      emailHost: 'imap.gmail.com',
+      emailPort: 993,
+      emailSecure: true,
+      emailUser: '{{secret.EMAIL_USER}}',
+      emailPass: '{{secret.EMAIL_PASS}}',
+      emailMailbox: 'INBOX',
+      emailPollSec: 60,
+      emailSubjectFilter: '',
     }
     const updated = [...items, newTrigger]
     setItems(updated)
@@ -160,55 +181,62 @@ export function AutomationTriggersDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden bg-background">
-        <DialogHeader className="relative p-4 pr-14 border-b border-border/50 shrink-0">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <Zap className="w-5 h-5 text-amber-500 shrink-0" />
-              <div className="min-w-0">
-                <DialogTitle className="text-base font-semibold">Event Triggers</DialogTitle>
-                <DialogDescription className="text-xs mt-0.5">
-                  Automatically start workflows via Webhooks, File Watchers, Intervals, or Cron Schedules
-                </DialogDescription>
-              </div>
+        <DialogHeader className="relative p-4 border-b border-border/50 shrink-0 space-y-2.5">
+          <div className="flex min-w-0 items-center gap-2 pr-10">
+            <Zap className="w-5 h-5 text-amber-500 shrink-0" />
+            <div className="min-w-0">
+              <DialogTitle className="text-base font-semibold">Event Triggers</DialogTitle>
+              <DialogDescription className="text-xs mt-0.5">
+                Automatically start workflows via Webhooks, File Watchers, Intervals, Cron Schedules, or Email (IMAP)
+              </DialogDescription>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs gap-1.5"
-                onClick={() => handleAddTrigger('webhook')}
-              >
-                <Globe className="w-3.5 h-3.5 text-blue-500" />
-                + Webhook
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs gap-1.5"
-                onClick={() => handleAddTrigger('file_watcher')}
-              >
-                <FolderSearch className="w-3.5 h-3.5 text-emerald-500" />
-                + Watcher
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs gap-1.5"
-                onClick={() => handleAddTrigger('interval')}
-              >
-                <Timer className="w-3.5 h-3.5 text-purple-500" />
-                + Interval
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs gap-1.5"
-                onClick={() => handleAddTrigger('cron')}
-              >
-                <Clock className="w-3.5 h-3.5 text-amber-500" />
-                + Cron
-              </Button>
-            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={() => handleAddTrigger('webhook')}
+            >
+              <Globe className="w-3.5 h-3.5 text-blue-500" />
+              + Webhook
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={() => handleAddTrigger('file_watcher')}
+            >
+              <FolderSearch className="w-3.5 h-3.5 text-emerald-500" />
+              + Watcher
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={() => handleAddTrigger('interval')}
+            >
+              <Timer className="w-3.5 h-3.5 text-purple-500" />
+              + Interval
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={() => handleAddTrigger('cron')}
+            >
+              <Clock className="w-3.5 h-3.5 text-amber-500" />
+              + Cron
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5"
+              onClick={() => handleAddTrigger('email')}
+            >
+              <Mail className="w-3.5 h-3.5 text-rose-500" />
+              + Email
+            </Button>
           </div>
         </DialogHeader>
 
@@ -240,6 +268,8 @@ export function AutomationTriggersDialog({
                         <FolderSearch className="w-4 h-4 text-emerald-500 shrink-0" />
                       ) : trig.type === 'cron' ? (
                         <Clock className="w-4 h-4 text-amber-500 shrink-0" />
+                      ) : trig.type === 'email' ? (
+                        <Mail className="w-4 h-4 text-rose-500 shrink-0" />
                       ) : (
                         <Timer className="w-4 h-4 text-purple-500 shrink-0" />
                       )}
@@ -338,6 +368,23 @@ export function AutomationTriggersDialog({
                           {s.name} ({s.steps.length} nodes)
                         </SelectItem>
                       ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">If Already Running</Label>
+                  <Select
+                    value={selectedTrigger.overlapPolicy ?? 'replace'}
+                    onValueChange={(val) => handleUpdateCurrent({ overlapPolicy: val as TriggerOverlapPolicy })}
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="queue" className="text-xs">Queue (run after current finishes)</SelectItem>
+                      <SelectItem value="skip" className="text-xs">Skip (drop trigger if busy)</SelectItem>
+                      <SelectItem value="replace" className="text-xs">Replace (stop current &amp; start)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -512,10 +559,151 @@ export function AutomationTriggersDialog({
                     </div>
                   )
                 })()}
+
+                {/* Email IMAP Configuration */}
+                {selectedTrigger.type === 'email' && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-rose-500">
+                      <Mail className="w-4 h-4" />
+                      <span>Email Inbox Polling (IMAP)</span>
+                    </div>
+                    <div className="grid grid-cols-[1fr_80px_auto] items-end gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">IMAP Host</Label>
+                        <Input
+                          value={selectedTrigger.emailHost || 'imap.gmail.com'}
+                          onChange={(e) => handleUpdateCurrent({ emailHost: e.target.value })}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Port</Label>
+                        <Input
+                          type="number"
+                          value={selectedTrigger.emailPort ?? 993}
+                          onChange={(e) => handleUpdateCurrent({ emailPort: parseInt(e.target.value, 10) || 993 })}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <label className="flex h-8 items-center gap-1.5 px-2 text-xs">
+                        <Switch
+                          checked={selectedTrigger.emailSecure !== false}
+                          onCheckedChange={(v) => handleUpdateCurrent({ emailSecure: v })}
+                        />
+                        TLS
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Username</Label>
+                        <Input
+                          value={selectedTrigger.emailUser || ''}
+                          onChange={(e) => handleUpdateCurrent({ emailUser: e.target.value })}
+                          placeholder="{{secret.EMAIL_USER}}"
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Password / App Password</Label>
+                        <Input
+                          value={selectedTrigger.emailPass || ''}
+                          onChange={(e) => handleUpdateCurrent({ emailPass: e.target.value })}
+                          placeholder="{{secret.EMAIL_PASS}}"
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Mailbox</Label>
+                        <Input
+                          value={selectedTrigger.emailMailbox || 'INBOX'}
+                          onChange={(e) => handleUpdateCurrent({ emailMailbox: e.target.value })}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Poll Interval (sec, min 30)</Label>
+                        <Input
+                          type="number"
+                          min={30}
+                          value={selectedTrigger.emailPollSec ?? 60}
+                          onChange={(e) =>
+                            handleUpdateCurrent({
+                              emailPollSec: Math.max(30, parseInt(e.target.value, 10) || 60),
+                            })
+                          }
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Subject contains</Label>
+                        <Input
+                          value={selectedTrigger.emailSubjectFilter || ''}
+                          onChange={(e) => handleUpdateCurrent({ emailSubjectFilter: e.target.value })}
+                          placeholder="optional"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      Passes <code className="font-mono">{'{{email_from}}'}</code>, <code className="font-mono">{'{{email_subject}}'}</code>, <code className="font-mono">{'{{email_text}}'}</code>, and <code className="font-mono">{'{{email_uid}}'}</code> to the sequence.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
+
+        {(onSaveErrorWorkflow || onSaveMaxQueuedRuns) && (
+          <div className="border-t border-border/50 bg-muted/15 px-4 py-2.5 flex flex-wrap items-center gap-4 text-xs shrink-0">
+            {onSaveErrorWorkflow && errorWorkflow && (
+              <div className="flex flex-1 min-w-[260px] items-center gap-2">
+                <Switch
+                  id="global-err-wf"
+                  checked={errorWorkflow.enabled}
+                  onCheckedChange={(v) => onSaveErrorWorkflow({ ...errorWorkflow, enabled: v })}
+                />
+                <Label htmlFor="global-err-wf" className="text-xs font-medium shrink-0">
+                  Global Error Handler:
+                </Label>
+                <Select
+                  value={errorWorkflow.sequenceId || ''}
+                  onValueChange={(val) => onSaveErrorWorkflow({ ...errorWorkflow, sequenceId: val })}
+                  disabled={!errorWorkflow.enabled}
+                >
+                  <SelectTrigger className="h-7 flex-1 text-xs">
+                    <SelectValue placeholder="Pick error-handler sequence…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sequences.map((s) => (
+                      <SelectItem key={s.id} value={s.id} className="text-xs">
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {onSaveMaxQueuedRuns && (
+              <div className="flex items-center gap-2 shrink-0">
+                <Label htmlFor="max-queued-runs" className="text-xs text-muted-foreground">
+                  Max queued runs:
+                </Label>
+                <Input
+                  id="max-queued-runs"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={maxQueuedRuns}
+                  onChange={(e) => onSaveMaxQueuedRuns(Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 10)))}
+                  className="h-7 w-16 font-mono text-xs"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         <DialogFooter className="p-3 border-t border-border/50 bg-muted/10 flex items-center justify-between shrink-0">
           <div className="text-xs text-muted-foreground">

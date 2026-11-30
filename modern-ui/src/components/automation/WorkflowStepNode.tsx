@@ -15,7 +15,10 @@ import {
   StickyNote,
   ArrowRight,
   RotateCw,
+  Pause,
+  Pin,
 } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { resolveNodePolicy, type AutomationStep } from '@/lib/automation-types'
 import {
   COMMENT_HEIGHT,
@@ -35,11 +38,17 @@ import {
   BaseNodeHeaderTitle,
   LabeledHandle,
 } from './BaseNode'
+import { Sparkline } from './Sparkline'
 import { cn } from '@/lib/utils'
 
 export interface WorkflowStepNodeData extends Record<string, unknown> {
   step: AutomationStep
   telemetry?: NodeRunTelemetry
+  ioPreview?: { output: Record<string, string>; error?: string }
+  heat?: number
+  sparklineSamples?: number[]
+  compactMode?: boolean
+  dimmed?: boolean
   issues?: ValidationIssue[]
   sequenceNameById: Map<string, string>
   isSearchMatch?: boolean
@@ -71,11 +80,17 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
   id,
   data,
   selected,
+  dragging,
 }: NodeProps<WorkflowStepFlowNode>) {
   const updateNodeInternals = useUpdateNodeInternals()
   const {
     step,
     telemetry,
+    ioPreview,
+    heat,
+    sparklineSamples,
+    compactMode,
+    dimmed,
     issues,
     sequenceNameById,
     isSearchMatch,
@@ -100,8 +115,12 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
   const policy = resolveNodePolicy(step.params)
   const runState = telemetry?.state ?? 'idle'
   const isRunning = runState === 'running'
+  const isPaused = runState === 'paused'
   const isSuccess = runState === 'success'
   const isError = runState === 'error'
+  const hasBreakpoint = step.params.breakpoint === true
+  const pinnedKeys = step.params.pinnedOutput ? Object.keys(step.params.pinnedOutput) : []
+  const hasPinned = pinnedKeys.length > 0
   const hasErrors = Boolean(issues?.some((i) => i.severity === 'error'))
   const hasWarnings = Boolean(issues?.some((i) => i.severity === 'warning'))
   const runnable = step.type !== 'COMMENT' && !disabled
@@ -162,19 +181,50 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
   }
 
   const isMultiBranch = outputs.length > 1
-  const hasFooter = Boolean((telemetry && telemetry.state !== 'idle') || step.params.notes?.trim())
+  const hasSparkline = Boolean(sparklineSamples && sparklineSamples.length >= 2)
+  const hasFooter = Boolean((telemetry && telemetry.state !== 'idle') || step.params.notes?.trim() || hasSparkline)
+  const previewOutputs = ioPreview ? Object.entries(ioPreview.output).slice(0, 6) : []
+  const previewError = ioPreview?.error || telemetry?.lastError
+  const hasHoverPreview = Boolean(
+    (telemetry && telemetry.state !== 'idle') || previewOutputs.length > 0 || previewError,
+  )
+  const heatHue = heat !== undefined ? Math.round(120 * (1 - Math.max(0, Math.min(1, heat)))) : undefined
+  const heatStyle =
+    heatHue !== undefined && !isRunning && !isPaused
+      ? {
+          borderColor: `hsl(${heatHue} 80% 45%)`,
+          backgroundColor: `hsla(${heatHue}, 80%, 45%, 0.12)`,
+        }
+      : undefined
+  const UI_COLOR_CSS: Record<string, { borderColor: string; backgroundColor: string }> = {
+    blue: { borderColor: 'rgba(59, 130, 246, 0.55)', backgroundColor: 'rgba(59, 130, 246, 0.08)' },
+    emerald: { borderColor: 'rgba(16, 185, 129, 0.55)', backgroundColor: 'rgba(16, 185, 129, 0.08)' },
+    amber: { borderColor: 'rgba(245, 158, 11, 0.55)', backgroundColor: 'rgba(245, 158, 11, 0.08)' },
+    purple: { borderColor: 'rgba(168, 85, 247, 0.55)', backgroundColor: 'rgba(168, 85, 247, 0.08)' },
+    cyan: { borderColor: 'rgba(6, 182, 212, 0.55)', backgroundColor: 'rgba(6, 182, 212, 0.08)' },
+    rose: { borderColor: 'rgba(244, 63, 94, 0.55)', backgroundColor: 'rgba(244, 63, 94, 0.08)' },
+    slate: { borderColor: 'rgba(100, 116, 139, 0.55)', backgroundColor: 'rgba(100, 116, 139, 0.08)' },
+  }
+  const customColorStyle =
+    !heatStyle && step.params.uiColor && !isRunning && !isPaused
+      ? UI_COLOR_CSS[step.params.uiColor]
+      : undefined
+  const uiEmoji = step.params.uiEmoji?.trim().slice(0, 4)
+  const uiBadge = step.params.uiBadge?.trim().slice(0, 12)
 
-  return (
+  const nodeCard = (
     <BaseNode
       selected={selected}
       status={runState}
-      style={{ width: NODE_WIDTH }}
+      style={{ width: compactMode ? 184 : NODE_WIDTH, ...customColorStyle, ...heatStyle }}
       onDoubleClick={(e) => {
         e.stopPropagation()
         onConfigure(step.id)
       }}
       className={cn(
-        'flex flex-col',
+        'flex flex-col transition-opacity duration-150',
+        compactMode && 'rounded-full',
+        dimmed && 'opacity-20',
         isSearchMatch && 'ring-2 ring-amber-400 ring-offset-2 ring-offset-background',
         disabled && 'opacity-55 saturate-50 border-dashed',
       )}
@@ -264,13 +314,43 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
       )}
 
       {/* Clean React Flow UI Header */}
-      <BaseNodeHeader>
+      <BaseNodeHeader className={cn(compactMode && 'rounded-full border-b-0 py-1.5')}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Icon className={cn('h-4 w-4 shrink-0', visual.iconText)} />
+          {hasBreakpoint && (
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500 ring-2 ring-rose-500/30"
+              title="Breakpoint enabled (F9)"
+            />
+          )}
+          {uiEmoji ? (
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-background/80 text-sm leading-none shadow-xs">
+              {uiEmoji}
+            </span>
+          ) : (
+            <span
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-border/45 shadow-xs"
+              style={{ backgroundColor: `${visual.hex}18` }}
+            >
+              <Icon className={cn('h-3.5 w-3.5 shrink-0', visual.iconText)} />
+            </span>
+          )}
           <BaseNodeHeaderTitle title={step.name}>{step.name}</BaseNodeHeaderTitle>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {uiBadge && (
+            <span className="rounded bg-primary/15 px-1.5 py-px font-mono text-[9px] font-semibold text-primary">
+              {uiBadge}
+            </span>
+          )}
+          {hasPinned && (
+            <span
+              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-px font-mono text-[9px] font-semibold text-amber-600 dark:text-amber-400"
+              title={`Using pinned output (${pinnedKeys.length} var${pinnedKeys.length === 1 ? '' : 's'})`}
+            >
+              <Pin className="h-2.5 w-2.5" />
+            </span>
+          )}
           {disabled && (
             <span className="rounded bg-muted px-1.5 py-px font-mono text-[9px] font-semibold uppercase text-muted-foreground">
               OFF
@@ -291,7 +371,9 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
             </span>
           )}
 
-          {isRunning ? (
+          {isPaused ? (
+            <Pause className="h-3.5 w-3.5 text-amber-500 animate-pulse" />
+          ) : isRunning ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-500" />
           ) : isError ? (
             <span title={telemetry?.lastError || 'Node failed'}>
@@ -318,6 +400,7 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
       </BaseNodeHeader>
 
       {/* Clean Content Area — spacious, crisp, readable */}
+      {!compactMode && (
       <BaseNodeContent>
         <div className="flex items-center gap-2 min-w-0">
           {summary.chip && (
@@ -351,9 +434,10 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
           </div>
         )}
       </BaseNodeContent>
+      )}
 
       {/* Dedicated LabeledHandle Rows for Multi-Branch & Error-Output Nodes */}
-      {isMultiBranch && (
+      {!compactMode && isMultiBranch && (
         <div className={cn(!hasFooter && 'pb-0.5')}>
           {outputs.map((out) => (
             <LabeledHandle
@@ -375,28 +459,31 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
       )}
 
       {/* Telemetry / Notes Footer */}
-      {hasFooter && (
+      {!compactMode && hasFooter && (
         <BaseNodeFooter>
           {telemetry && telemetry.state !== 'idle' ? (
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className={cn(
                   'font-medium truncate',
+                  isPaused && 'text-amber-600 dark:text-amber-400',
                   isRunning && 'text-emerald-600 dark:text-emerald-400',
                   isError && 'text-destructive',
                   isSuccess && 'text-emerald-600 dark:text-emerald-400',
                 )}
                 title={telemetry.lastError}
               >
-                {isRunning
-                  ? 'Running…'
-                  : isError
-                    ? telemetry.lastError?.slice(0, 34) || 'Failed'
-                    : telemetry.state === 'skipped'
-                      ? 'Skipped'
-                      : 'Completed'}
+                {isPaused
+                  ? 'Paused'
+                  : isRunning
+                    ? 'Running…'
+                    : isError
+                      ? telemetry.lastError?.slice(0, 34) || 'Failed'
+                      : telemetry.state === 'skipped'
+                        ? 'Skipped'
+                        : 'Completed'}
               </span>
-              {telemetry.durationMs !== undefined && !isRunning && (
+              {telemetry.durationMs !== undefined && !isRunning && !isPaused && (
                 <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-75">
                   {formatMs(telemetry.durationMs)}
                 </span>
@@ -410,8 +497,40 @@ export const WorkflowStepNode = memo(function WorkflowStepNode({
               ×{telemetry.runCount}
             </span>
           )}
+          {hasSparkline && sparklineSamples && <Sparkline samples={sparklineSamples} />}
         </BaseNodeFooter>
       )}
     </BaseNode>
+  )
+
+  if (!hasHoverPreview) return nodeCard
+
+  return (
+    <Tooltip delayDuration={400} open={dragging ? false : undefined}>
+      <TooltipTrigger asChild>{nodeCard}</TooltipTrigger>
+      <TooltipContent side="right" className="max-w-[280px] space-y-1.5 p-2.5 text-[11px]">
+        <div className="flex items-center justify-between gap-3">
+          <span className="font-semibold capitalize">{runState}</span>
+          {telemetry?.durationMs !== undefined && !isRunning && !isPaused && (
+            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+              {formatMs(telemetry.durationMs)}
+            </span>
+          )}
+        </div>
+        {previewError && (
+          <div className="break-words font-mono text-[10px] text-destructive">{previewError}</div>
+        )}
+        {previewOutputs.length > 0 && (
+          <div className="space-y-0.5 border-t border-border/50 pt-1">
+            {previewOutputs.map(([k, v]) => (
+              <div key={k} className="flex items-baseline gap-1.5 font-mono text-[10px]">
+                <span className="shrink-0 text-primary">{k}:</span>
+                <span className="truncate text-muted-foreground">{v}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </TooltipContent>
+    </Tooltip>
   )
 })
